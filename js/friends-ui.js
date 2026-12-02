@@ -1,6 +1,6 @@
 // Friends tab: username setup, requests, leaderboard, head-to-head, overlap on the map.
 import { social, claimUsername, sendRequest, acceptRequest, deleteRequest, removeFriend, leaderboard, overlap, normalizeName, validName, isUsernameFree, suggestUsername, NAME_HINT } from './social.js';
-import { cloud, signIn, resumeSync } from './cloud.js';
+import { cloud, signIn, resumeSync, prepareSignIn } from './cloud.js';
 import { DATA, flagHTML, esc } from './data.js';
 import { LANDMARK_BY_ID } from './landmarks.js';
 import { paintSprites } from './ui.js';
@@ -61,6 +61,7 @@ export class FriendsUI {
   }
 
   renderSignedOut(body) {
+    prepareSignIn();
     body.innerHTML = `<div class="p-title"><h2>Compete with friends</h2></div>
       <p class="blurb">Pick a username, add friends, and see who's been the most places. Compare countries side by side and see everywhere you've both been on the map.</p>
       ${this.pendingInvite ? `<p class="muted">You were invited to add <b>@${esc(this.pendingInvite)}</b>. Sign in first.</p>` : ''}

@@ -10,11 +10,12 @@
 //
 // Usage:  node tools/build_pages.mjs            (from the repo root, no npm install needed)
 // Write-ups live in data/country-text/<ID>.json; a country without one still gets a page built
-// from data alone. Pages are plain HTML + one small stylesheet (css/pages.css), no map engine.
+// from data alone. Pages are plain HTML + one small stylesheet (css/country.css), no map engine.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { PAGE_IDS, UN195, NAMES, SLUGS, slugify, loadMeta, landNeighbours, haversine } from './country-list.mjs';
 import { LANDMARKS, CATEGORIES } from '../js/landmarks.js';
 import { SPRITES, SWAPS, PALETTE, OUTLINE, normalize, ICONS } from '../js/sprites.js';
@@ -208,7 +209,6 @@ function neighboursOf(id) {
 }
 
 // ───────────────────────── page shell ─────────────────────────
-const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">';
 const footerLinks = up => {
   const extra = [['about', 'About'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['contact', 'Contact']]
     .filter(([f]) => existsSync(join(ROOT, f + '.html')) || existsSync(join(ROOT, f, 'index.html')))
@@ -234,8 +234,9 @@ function shell({ up, title, desc, canonical, body, jsonld, ogImage }) {
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" sizes="32x32" href="${up}assets/favicon-32.png">
 <link rel="apple-touch-icon" href="${up}assets/apple-touch-icon.png">
-${FONTS}
-<link rel="stylesheet" href="${up}css/pages.css">
+<link rel="preload" href="${up}assets/fonts/press-start-2p-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${up}css/country.css">
+<script defer src="${up}js/analytics.js"></script>
 ${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c')}</script>` : ''}
 </head>
 <body>
@@ -442,7 +443,11 @@ function main() {
     writeFileSync(join(cd, PAGES[id], 'index.html'), countryPage(id));
   }
   writeFileSync(join(cd, 'index.html'), hubPage());
-  writeSitemap([SITE + 'country/', ...ids.map(id => `${SITE}country/${PAGES[id]}/`)]);
+  if (existsSync(join(ROOT, 'tools/site.py'))) {
+    // tools/site.py owns sitemap.xml: it lists every page with a canonical link, these included
+    const r = spawnSync('python3', [join(ROOT, 'tools/site.py')], { cwd: ROOT, stdio: 'inherit' });
+    if (r.status !== 0) writeSitemap([SITE + 'country/', ...ids.map(id => `${SITE}country/${PAGES[id]}/`)]);
+  } else writeSitemap([SITE + 'country/', ...ids.map(id => `${SITE}country/${PAGES[id]}/`)]);
   console.log(`built ${ids.length} country pages (${withText} with write-ups), hub, ${LANDMARKS.length} sprites, sitemap`);
   if (withText < ids.length) console.log('missing write-ups:', ids.filter(id => !loadText(id)).join(' '));
 }

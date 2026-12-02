@@ -27,14 +27,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Been There">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" href="assets/fonts/press-start-2p-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="data/meta.json" as="fetch" crossorigin>
-  <link rel="preload" href="data/countries.geojson" as="fetch" crossorigin>
   <link rel="preload" href="data/cities_major.json" as="fetch" crossorigin>
   <link rel="modulepreload" href="js/main.js">
-  <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
+  <!-- map engine styles aren't needed for the first paint (the boot screen covers the map); kept before
+       style.css so the site's overrides still win -->
+  <link rel="preload" href="vendor/maplibre/maplibre-gl.css" as="style" id="ml-css" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css"></noscript>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -135,9 +136,9 @@
       </div>
       <h3>About &amp; privacy</h3>
       <p class="row-btns"><button class="pix-btn small ghost" data-landing>How it works &amp; FAQ</button><a class="pix-btn small ghost" href="country/">Country pages</a></p>
-      <p class="muted about">Your logbook is saved in this browser. If you sign in with Google, it's also saved to your own private account, which only you can read. Nothing is sold or shared, and there are no ads or trackers. Place names you type into Quick add that aren't in the built-in list are looked up on OpenStreetMap's public search service.</p>
+      <p class="muted about">Your logbook is saved in this browser. If you sign in with Google, it's also saved to your own private account, which only you can read. The site is free and supported by ads; see the privacy policy for the cookies and services it uses. Place names you type into Quick add that aren't in the built-in list are looked up on OpenStreetMap's public search service.</p>
       <p class="muted about">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors via <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>. Borders by <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>. Cities by <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). Built with <a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre</a>. Pixel art made for this site.</p>
-      <p class="muted about"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
+      <p class="muted about legal-links"><a href="about.html">About</a> · <a href="contact.html">Contact</a> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms</a></p>
     </div>
   </div>
 
@@ -235,10 +236,12 @@
         <p class="l-ctry"><a href="country/italy/">Italy</a><a href="country/japan/">Japan</a><a href="country/peru/">Peru</a><a href="country/egypt/">Egypt</a><a href="country/united-states/">United States</a><a href="country/australia/">Australia</a><a href="country/india/">India</a><a href="country/mexico/">Mexico</a><a href="country/">All countries ›</a></p>
       </section>
       <p class="l-back"><a class="l-cta small" href="#map" data-go>Open the map <span aria-hidden="true">›</span></a></p>
+      <nav class="l-foot" aria-label="About this site"><a href="about.html">About</a><a href="contact.html">Contact</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></nav>
     </div>
   </section>
 
-  <script src="vendor/maplibre/maplibre-gl.js"></script>
+  <script defer src="vendor/maplibre/maplibre-gl.js"></script>
+  <script defer src="js/analytics.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

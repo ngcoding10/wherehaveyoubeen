@@ -1,0 +1,5 @@
+Press Start 2P: Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P".
+Space Grotesk: Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk).
+
+Both fonts are licensed under the SIL Open Font License, Version 1.1 (full text: ../../fonts/LICENSE-OFL.txt,
+also at https://openfontlicense.org). Files are the unmodified WOFF2 subsets served by Google Fonts.

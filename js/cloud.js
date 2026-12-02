@@ -37,7 +37,52 @@ function setSyncOff(uid) { try { if (uid) localStorage.setItem(LS_SYNC_OFF, uid)
 /** The shared core ({ db, F, A, account, … }), or null until initCloud() has finished loading it. */
 export const getCore = () => core;
 
-/** Load Firebase once, at startup, so that sign-in can open straight from a click. */
+// Firebase is only started for people who use sign-in: it isn't downloaded at page load unless this browser
+// has signed in before (or is finishing a redirect sign-in). Everyone else gets it when they open the account
+// sheet (prepareSignIn), so the Google window can still open straight from their tap.
+const SIGNED_IN_KEY = 'whyb.signedin.v1';   // '1' after a sign-in on this browser, '0' once known signed out
+const REDIRECT_KEY = 'whyb.redirect';       // sessionStorage: a sign-in is in flight (it may come back by redirect)
+const lsGet = (st, k) => { try { return st.getItem(k); } catch { return null; } };
+const lsSet = (st, k, v) => { try { v == null ? st.removeItem(k) : st.setItem(k, v); } catch { /* private mode */ } };
+
+/** Did this browser sign in before? Uses our own flag, or (for sessions from before the flag existed)
+ *  looks for a saved Firebase user in the SDK's IndexedDB store without loading the SDK. */
+async function hadSession() {
+  const flag = lsGet(localStorage, SIGNED_IN_KEY);
+  if (flag) return flag === '1';
+  let found = false;
+  try {
+    const dbs = indexedDB.databases ? await indexedDB.databases() : null;
+    if (dbs && dbs.some(d => d.name === 'firebaseLocalStorageDb')) {
+      found = await new Promise(res => {
+        const req = indexedDB.open('firebaseLocalStorageDb');
+        req.onerror = () => res(false);
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            const keys = db.transaction('firebaseLocalStorage', 'readonly').objectStore('firebaseLocalStorage').getAllKeys();
+            keys.onsuccess = () => { db.close(); res(keys.result.some(k => String(k).startsWith('firebase:authUser:'))); };
+            keys.onerror = () => { db.close(); res(false); };
+          } catch { db.close(); res(false); }
+        };
+      });
+    }
+  } catch { /* no IndexedDB */ }
+  lsSet(localStorage, SIGNED_IN_KEY, found ? '1' : '0');
+  return found;
+}
+
+/** At boot: start Firebase only for people who already use sign-in. */
+export async function bootCloud() {
+  if (!cloud.enabled) return null;
+  if (emulator || lsGet(sessionStorage, REDIRECT_KEY) || await hadSession()) return initCloud();
+  return null;
+}
+
+/** Warm up sign-in (call when the person is about to need it, e.g. opens the account sheet). */
+export function prepareSignIn() { return initCloud(); }
+
+/** Load Firebase once, so that sign-in can open straight from a click. */
 export function initCloud() {
   if (!cloud.enabled) return Promise.resolve(null);
   if (loading) return loading;
@@ -70,6 +115,7 @@ export const FULL_SITE = location.origin + location.pathname.replace(/index\.htm
 export function signIn() {
   if (!core) { const e = new Error('Sign-in is still loading. Try again in a moment.'); e.code = 'not-ready'; return Promise.reject(e); }
   setSyncOff(null); // signing in is asking for sync
+  lsSet(sessionStorage, REDIRECT_KEY, '1');
   return core.signInWithGoogle().catch(e => {
     if (core.embedded ?? EMBEDDED) {
       // Inside another site (e.g. ascoding): some browsers (Safari) block sign-in in embedded pages, and
@@ -120,6 +166,8 @@ async function onUser(user) {
   if (paused && user) return;
   cloud.user = user ? { uid: user.uid, name: user.name, email: user.email, photo: user.photo } : null;
   cloud.off = !!user && syncOffFor(user.uid);
+  lsSet(localStorage, SIGNED_IN_KEY, user ? '1' : '0');
+  lsSet(sessionStorage, REDIRECT_KEY, null);
   cloud.dispatchEvent(new CustomEvent('user', { detail: cloud.user }));
   if (unsubDoc) { unsubDoc(); unsubDoc = null; }
   clearTimeout(saveTimer);

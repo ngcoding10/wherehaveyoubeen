@@ -1,10 +1,10 @@
 // Everything outside the map canvas: panels, popups, search, passport, stats, settings, account.
 import { store, DEFAULT_SETTINGS } from './store.js';
-import { loadStates, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc } from './data.js';
+import { loadStates, loadCountries, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc } from './data.js';
 import { LANDMARKS, LANDMARK_BY_ID, CATEGORIES, SIGHTS, lmById, isWonder, catName, cityLandmarks, countryLandmarks, loadSights, sightsLoaded } from './landmarks.js';
 import { renderSprite, renderIcon } from './sprites.js';
 import { THEMES, worldZoom } from './map.js';
-import { cloud, signIn, signOutUser, deleteMyCloudData, resumeSync, EMBEDDED } from './cloud.js';
+import { cloud, signIn, signOutUser, deleteMyCloudData, resumeSync, prepareSignIn, EMBEDDED } from './cloud.js';
 import { computeStats, CONTINENTS } from './stats.js';
 import { FriendsUI } from './friends-ui.js';
 import { social } from './social.js';
@@ -1046,6 +1046,7 @@ export class UI {
       const { longitude: lon, latitude: lat } = pos.coords;
       this.map.setMarker('you', [lon, lat], 'You are here');
       this.map.flyTo(lon, lat, 9);
+      await loadCountries().catch(() => {});
       const cid = countryAt(lon, lat);
       let city = null;
       if (cid) {
@@ -1350,7 +1351,7 @@ export class UI {
     $('#acct-avatar').innerHTML = u?.photo ? `<img src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : (u ? esc((u.name || 'U')[0]) : 'G');
     $('#acct-label').innerHTML = u ? `<span class="sync-dot ${cloud.status}"></span> ${esc((u.name || 'Account').split(' ')[0])}` : 'Sign in';
   }
-  openAccount() { this.renderAccount(); this.openSheet('account-sheet', '#g-signin'); }
+  openAccount() { if (!cloud.user) prepareSignIn(); this.renderAccount(); this.openSheet('account-sheet', '#g-signin'); }
   renderAccount() {
     const card = $('#account-card'), u = cloud.user;
     const G = `<svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;

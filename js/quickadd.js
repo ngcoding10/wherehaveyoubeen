@@ -1,7 +1,7 @@
 // Quick add: turn free text like "London, Beijing, Miami, Paris Texas, Japan, Eiffel Tower"
 // into logbook entries. Matches against the app's own data first; anything not found is
 // looked up on OpenStreetMap's free Nominatim geocoder (no API key) and snapped to our places.
-import { DATA, loadStates, loadCityIndex, loadCountryCities, fold, haversine, countryAt, stateAt, country, stateMeta } from './data.js';
+import { DATA, loadStates, loadCountries, loadCityIndex, loadCountryCities, fold, haversine, countryAt, stateAt, country, stateMeta } from './data.js';
 import { allLandmarks } from './landmarks.js';
 import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, misspellingOf } from './typo.js';
 
@@ -168,6 +168,7 @@ async function nominatim(query) {
 /** Look a place up online and snap it to a country / state / city in our data. */
 export async function resolveOnline({ text, qual }) {
   const res = await nominatim(qual ? `${text}, ${qual}` : text);
+  await loadCountries().catch(() => {});
   const out = [];
   for (const hit of res) {
     const lat = +hit.lat, lon = +hit.lon;

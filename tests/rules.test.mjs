@@ -55,5 +55,12 @@ await expect('Alice renames to @alice_travels', true, async () => { const b = wr
 await expect('Old name @alice is free again (Mallory can see it’s gone)', true, async () => { const s = await getDoc(doc(M.db, 'usernames', 'alice')); if (s.exists()) throw new Error('still exists'); });
 await expect('Bob unfriends Alice (both lists)', true, async () => { const b = writeBatch(B.db); b.update(doc(B.db, 'profiles', B.uid), { friends: arrayRemove(A.uid) }); b.update(doc(B.db, 'profiles', A.uid), { friends: arrayRemove(B.uid) }); await b.commit(); });
 await expect('Alice can no longer read Bob’s profile', false, () => getDoc(doc(A.db, 'profiles', B.uid)));
+console.log('shape + size limits');
+await expect('Alice saves her logbook', true, () => setDoc(doc(A.db, 'users', A.uid), { book: '{}', settings: '{}', name: 'Alice', updatedAt: serverTimestamp() }));
+await expect('Logbook with an unknown field is rejected', false, () => setDoc(doc(A.db, 'users', A.uid), { book: '{}', extra: 1 }));
+await expect('Logbook book must be a string', false, () => setDoc(doc(A.db, 'users', A.uid), { book: { items: {} } }));
+await expect('Profile name over 30 characters is rejected', false, () => setDoc(doc(A.db, 'profiles', A.uid), { name: 'x'.repeat(31) }, { merge: true }));
+await expect('Profile with an unknown field is rejected', false, () => setDoc(doc(A.db, 'profiles', A.uid), { email: 'a@b.c' }, { merge: true }));
+await expect('Request with an over-long name is rejected', false, () => setDoc(doc(M.db, 'requests', `${B.uid}_${M.uid}`), { from: M.uid, to: B.uid, fromName: 'm'.repeat(200), toName: 'bob' }));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

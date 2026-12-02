@@ -3,8 +3,14 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Your private logbook (everything you've logged, notes, home base). Only you.
+    // Writes must look like what the app saves (whole logbook as a JSON string), with size limits.
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['book', 'settings', 'name', 'updatedAt'])
+        && request.resource.data.book is string && request.resource.data.book.size() < 1000000
+        && (!('settings' in request.resource.data) || (request.resource.data.settings is string && request.resource.data.settings.size() < 20000))
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200));
     }
 
     // Usernames are unique: one document per name, pointing at its owner.
@@ -28,8 +34,12 @@ service cloud.firestore {
 
       // you write your own profile; its username must be one you own
       allow create, update: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.friends is list
+        && request.resource.data.keys().hasOnly(['username', 'name', 'friends', 'stats', 'visited', 'updatedAt'])
+        && request.resource.data.friends is list && request.resource.data.friends.size() <= 1000
         && request.resource.data.username is string
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 30))
+        && (!('stats' in request.resource.data) || request.resource.data.stats is map)
+        && (!('visited' in request.resource.data) || request.resource.data.visited is map)
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == uid;
 
       // someone else may only add or remove THEMSELVES in your friends list:
@@ -53,7 +63,10 @@ service cloud.firestore {
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to != request.auth.uid
         && id == request.resource.data.to + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(['from', 'to', 'fromName', 'toName', 'createdAt']);
+        && request.resource.data.keys().hasOnly(['from', 'to', 'fromName', 'toName', 'createdAt'])
+        && request.resource.data.to is string && request.resource.data.to.size() <= 128
+        && (!('fromName' in request.resource.data) || (request.resource.data.fromName is string && request.resource.data.fromName.size() <= 20))
+        && (!('toName' in request.resource.data) || (request.resource.data.toName is string && request.resource.data.toName.size() <= 20));
       allow delete: if request.auth != null
         && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
     }

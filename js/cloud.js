@@ -24,7 +24,7 @@ async function load() {
   const a = app.initializeApp(firebaseConfig);
   fb = { app: a, auth: auth.getAuth(a), db: fs.getFirestore(a), A: auth, F: fs };
   // local testing only: http://localhost:…/?emulator=1 talks to the Firebase emulators instead of the real project
-  if (location.hostname === 'localhost' && new URLSearchParams(location.search).has('emulator')) {
+  if (EMULATOR) {
     auth.connectAuthEmulator(fb.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     fs.connectFirestoreEmulator(fb.db, '127.0.0.1', 8080);
     window.__emuSignIn = async (email, name) => {
@@ -40,21 +40,73 @@ async function load() {
 /** The loaded Firebase SDK + app instances (for other modules such as friends). */
 export const getFirebase = load;
 
-export async function initCloud() {
-  if (!cloud.enabled) return;
+// Firebase is only started for people who use sign-in: it isn't downloaded at page load unless this browser
+// has signed in before (or is finishing a redirect sign-in). Everyone else gets it when they open sign-in.
+const SIGNED_IN_KEY = 'whyb.signedin.v1';   // '1' after a sign-in on this browser, '0' once known signed out
+const REDIRECT_KEY = 'whyb.redirect';       // sessionStorage: a redirect sign-in is in flight
+const lsGet = (st, k) => { try { return st.getItem(k); } catch { return null; } };
+const lsSet = (st, k, v) => { try { v == null ? st.removeItem(k) : st.setItem(k, v); } catch { /* private mode */ } };
+const EMULATOR = location.hostname === 'localhost' && new URLSearchParams(location.search).has('emulator');
+
+/** Did this browser sign in before? Uses our own flag, or (for sessions from before the flag existed)
+ *  looks for a saved Firebase user in the SDK's IndexedDB store without loading the SDK. */
+async function hadSession() {
+  const flag = lsGet(localStorage, SIGNED_IN_KEY);
+  if (flag) return flag === '1';
+  let found = false;
   try {
+    const dbs = indexedDB.databases ? await indexedDB.databases() : null;
+    if (dbs && dbs.some(d => d.name === 'firebaseLocalStorageDb')) {
+      found = await new Promise(res => {
+        const req = indexedDB.open('firebaseLocalStorageDb');
+        req.onerror = () => res(false);
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            const keys = db.transaction('firebaseLocalStorage', 'readonly').objectStore('firebaseLocalStorage').getAllKeys();
+            keys.onsuccess = () => { db.close(); res(keys.result.some(k => String(k).startsWith('firebase:authUser:'))); };
+            keys.onerror = () => { db.close(); res(false); };
+          } catch { db.close(); res(false); }
+        };
+      });
+    }
+  } catch { /* no IndexedDB */ }
+  lsSet(localStorage, SIGNED_IN_KEY, found ? '1' : '0');
+  return found;
+}
+
+let started = null;
+/** Load Firebase and start listening for the signed-in user (once). */
+function start() {
+  if (!started) started = (async () => {
     const { auth, A } = await load();
     A.onAuthStateChanged(auth, user => onUser(user));
-    // finish a redirect sign-in (used on mobile where popups get blocked)
-    A.getRedirectResult(auth).catch(() => {});
-  } catch (e) {
+    // finish a redirect sign-in (used on mobile where popups get blocked); this loads Google's auth iframe,
+    // so it only runs when a redirect is actually in flight
+    if (lsGet(sessionStorage, REDIRECT_KEY)) { lsSet(sessionStorage, REDIRECT_KEY, null); A.getRedirectResult(auth).catch(() => {}); }
+  })().catch(e => {
+    started = null;
     console.warn('Firebase failed to load', e);
     setStatus('error', 'Could not reach Google sign-in');
-  }
+    throw e;
+  });
+  return started;
+}
+
+export async function initCloud() {
+  if (!cloud.enabled) return;
+  if (EMULATOR || lsGet(sessionStorage, REDIRECT_KEY) || await hadSession()) await start().catch(() => {});
+}
+
+/** Warm up sign-in (call when the user is about to need it, e.g. opens the account sheet), so the Google
+ *  popup can open straight from their tap. */
+export function prepareSignIn() {
+  if (cloud.enabled) start().catch(() => {});
 }
 
 export async function signIn() {
   if (!cloud.enabled) throw new Error('not-configured');
+  await start();
   const { auth, A } = await load();
   const provider = new A.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
@@ -68,6 +120,7 @@ export async function signIn() {
       const err = new Error('Sign-in opened in a new tab'); err.code = 'embed/opened-full-site'; throw err;
     }
     if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+      lsSet(sessionStorage, REDIRECT_KEY, '1');
       await A.signInWithRedirect(auth, provider);
     } else throw e;
   }
@@ -84,6 +137,7 @@ export async function signOutUser() {
 
 async function onUser(user) {
   cloud.user = user ? { uid: user.uid, name: user.displayName, email: user.email, photo: user.photoURL } : null;
+  lsSet(localStorage, SIGNED_IN_KEY, user ? '1' : '0');
   cloud.dispatchEvent(new CustomEvent('user', { detail: cloud.user }));
   if (unsubDoc) { unsubDoc(); unsubDoc = null; }
   if (!user) { setStatus('local'); return; }

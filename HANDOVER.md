@@ -32,8 +32,8 @@ The app works fully offline and without an account. The backend is only Firebase
 | File | What | Reads / writes | When |
 |---|---|---|---|
 | `js/firebase-config.js` | Web config (project `where-have-you-been-f130a`) | none | imported at boot |
-| `js/cloud.js` `load()` | `initializeApp`, `getAuth`, `getFirestore` | none | `initCloud()` at the end of boot (`js/main.js`) |
-| `js/cloud.js` `initCloud()` | `onAuthStateChanged`, `getRedirectResult` | none | boot |
+| `js/cloud.js` `load()` | `initializeApp`, `getAuth`, `getFirestore` | none | only when needed: at boot if this browser signed in before (`whyb.signedin.v1` flag, or a saved Firebase user in IndexedDB), otherwise when the account sheet / Friends sign-in is opened (`prepareSignIn()`) |
+| `js/cloud.js` `initCloud()` | `onAuthStateChanged`; `getRedirectResult` only while a redirect sign-in is in flight (`whyb.redirect` in sessionStorage) | none | boot (loads nothing for people who never signed in) |
 | `js/cloud.js` `signIn()` | Google sign-in: `signInWithPopup`. Falls back to `signInWithRedirect` if the popup is blocked. Inside an iframe it opens the full site in a new tab instead | Auth | user taps "Sign in with Google" |
 | `js/cloud.js` `onUser()` | Load and merge the private logbook | **read** `users/{uid}` once (`getDoc`), then **write** it (`setDoc`), then **listen** (`onSnapshot`) | each sign-in |
 | `js/cloud.js` `push()` | Save the private logbook (whole document, overwrite) | **write** `users/{uid}` | 1.2 s after any logbook or settings change, while signed in |
@@ -52,7 +52,8 @@ The app works fully offline and without an account. The backend is only Firebase
 - `js/quickadd.js` → `https://nominatim.openstreetmap.org/search`. Only used for Quick-add names that aren't in the bundled data, throttled to 1 request per second.
 - `js/map.js` → OpenFreeMap vector tiles.
 - `js/data.js` → flag SVGs from jsDelivr (`flag-icons`).
-- Google Fonts.
+- Fonts are self-hosted in `assets/fonts/` (no Google Fonts requests).
+- `js/analytics.js`: GA4 + Sentry loader, off until IDs are filled in.
 - Everything else (`data/*.json`, `fonts/`, `vendor/maplibre`) is served from this repo.
 
 ## 3. Data model
@@ -156,8 +157,10 @@ Queries used: `where('to','==',uid)` and `where('from','==',uid)`. These are sin
 | `whyb.logbook.v1` | localStorage | the `book` object above |
 | `whyb.settings.v1` | localStorage | the settings object above |
 | `firebaseLocalStorageDb` | IndexedDB (written by the Firebase SDK) | signed-in session, keyed by API key |
+| `whyb.signedin.v1` | localStorage | `'1'` after a sign-in on this browser, `'0'` when signed out; decides whether Firebase loads at boot |
+| `whyb.redirect` | sessionStorage | set only while a redirect sign-in is in flight |
 
-No cookies, no sessionStorage, and no Firestore offline cache (the default memory cache is used).
+The app itself sets no cookies (ads/analytics may, see `privacy.html`), and there is no Firestore offline cache (the default memory cache is used).
 
 ## 8. Tests
 Tests are dev-only and not loaded by the site. They need Node and Java (for the Firebase emulator).

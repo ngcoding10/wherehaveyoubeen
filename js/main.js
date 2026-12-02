@@ -6,6 +6,7 @@ import { renderIcon } from './sprites.js';
 import { store } from './store.js';
 import { DATA } from './data.js';
 import { LANDMARK_BY_ID } from './landmarks.js';
+import { landingReady, landingError } from './landing.js';
 
 const bar = document.getElementById('boot-progress');
 const msg = document.getElementById('boot-msg');
@@ -27,9 +28,9 @@ const step = (pct, text) => { bar.style.width = pct + '%'; if (text) msg.textCon
     window.__app = { map, ui };
     initCloud();
     step(100, 'Bon voyage!');
-    setTimeout(() => document.getElementById('boot').classList.add('done'), 250);
+    landingReady(ui);
   } catch (e) {
     console.error(e);
-    msg.textContent = 'Something went wrong loading the map: ' + e.message + (location.protocol === 'file:' ? ' — open it through a local web server (see README).' : '');
+    landingError('Something went wrong loading the map: ' + e.message + (location.protocol === 'file:' ? ' — open it through a local web server (see README).' : ' Check your connection and try again.'));
   }
 })();

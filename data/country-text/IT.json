@@ -1,0 +1,15 @@
+{
+  "id": "IT",
+  "tagline": "Ancient ruins, Renaissance art, Alpine peaks and sunny coasts, with some of the world’s best-loved food at every stop.",
+  "overview": "Italy packs an astonishing amount into its long, boot-shaped peninsula. Snowy Alps and jagged Dolomites rise in the north, rolling hills of vineyards and cypress trees fill the middle, and warm beaches and volcanoes shape the south and the islands. Nearly every town has a church, square or fresco worth stopping for. Food is a serious pleasure here, and it changes from region to region: fresh pasta and risotto in the north, pizza in Naples, citrus and seafood in Sicily. Long lunches, evening strolls and gelato are part of everyday life.",
+  "regions": "Most visitors think of Italy in a few broad areas. The north holds the great lakes such as Como and Garda, the Alps and Dolomites, stylish Milan and the canals of Venice. Central Italy is home to Tuscany’s hill towns, Florence, Umbria and Rome, the capital. The south, including Campania around Naples, rugged Basilicata and sun-baked Puglia, feels slower and more rustic. Then come the big islands: Sicily, with Greek temples, baroque towns and Mount Etna, and Sardinia, famous for turquoise water and ancient stone towers. Along the Ligurian coast, colourful villages cling to the cliffs.",
+  "sights": "Rome alone could fill a holiday, with the Colosseum, the Pantheon and the Trevi Fountain. In Florence, the red dome of Florence Cathedral crowns the city, while Pisa’s Leaning Tower draws crowds for photos. Venice centres on St Mark’s Basilica and its glittering mosaics, and Milan Cathedral is a forest of marble spires. In the south, Pompeii lies beneath Mount Vesuvius, and the Amalfi Coast winds above the sea. Favourites also include Cinque Terre, Lake Como, the Dolomites at Tre Cime, Sicily’s Mount Etna and Valley of the Temples, and the cave dwellings of the Sassi di Matera. Spring and early autumn are especially pleasant.",
+  "highlights": [
+    "Colosseum",
+    "Florence Cathedral",
+    "Venice canals",
+    "Amalfi Coast",
+    "Pompeii",
+    "Dolomites"
+  ]
+}

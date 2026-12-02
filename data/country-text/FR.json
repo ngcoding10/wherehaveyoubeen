@@ -1,0 +1,15 @@
+{
+  "id": "FR",
+  "tagline": "Paris landmarks, châteaux, Alpine peaks and lavender-scented villages: France offers a lifetime of journeys.",
+  "overview": "France is one of the world’s most visited countries, and it is easy to see why. Its landscapes range from Atlantic beaches and chalk cliffs to vineyards, lavender fields, the snowy Alps and the sunny Mediterranean. Every region has its own food, from crêpes in Brittany to bouillabaisse in Marseille, and markets brim with cheese, bread and pastries. Art, architecture and history are everywhere, from prehistoric cave paintings to Gothic cathedrals and royal palaces. Café terraces and long lunches set an unhurried rhythm.",
+  "regions": "Paris and the surrounding Île-de-France hold the capital’s monuments and the palace of Versailles. Normandy and Brittany in the north-west have dramatic coasts and medieval towns. The Loire Valley is famous for its châteaux. Provence and the Côte d’Azur in the south-east bring lavender, hill villages and Riviera beaches, while the Alps around Chamonix offer skiing and hiking. Occitanie in the south has walled towns and the Pyrenees, and Nouvelle-Aquitaine stretches from Bordeaux’s vineyards to the Dordogne and Atlantic surf beaches.",
+  "sights": "In Paris, the Eiffel Tower, the Louvre Pyramid, the Arc de Triomphe, Notre-Dame de Paris and the white domes of Sacré-Cœur are unmissable, with the Palace of Versailles a short trip away. Mont-Saint-Michel rises from tidal flats in Normandy, and the Étretat Cliffs form natural arches. The Château de Chambord is the grandest of the Loire castles. In the south, see the Roman Pont du Gard, walled Carcassonne and the turquoise Gorges du Verdon. Mont Blanc towers over the Alps, the Dune du Pilat is Europe’s tallest sand dune, and the Lascaux Caves hold prehistoric paintings.",
+  "highlights": [
+    "Eiffel Tower",
+    "Palace of Versailles",
+    "Mont-Saint-Michel",
+    "Loire Valley châteaux",
+    "Provence lavender fields",
+    "Mont Blanc"
+  ]
+}

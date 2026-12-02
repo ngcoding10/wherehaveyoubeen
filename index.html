@@ -45,7 +45,7 @@
     <div class="brand">
       <canvas id="brand-plane" width="56" height="44" aria-hidden="true"></canvas>
       <div>
-        <h1>WHERE HAVE<br>YOU BEEN?</h1>
+        <div class="brand-name">WHERE HAVE<br>YOU BEEN?</div>
         <div class="brand-sub" id="brand-sub">your world logbook</div>
       </div>
     </div>
@@ -134,6 +134,7 @@
         <button class="pix-btn small danger" id="clear-btn">Reset</button>
       </div>
       <h3>About &amp; privacy</h3>
+      <p class="row-btns"><button class="pix-btn small ghost" data-landing>How it works &amp; FAQ</button><a class="pix-btn small ghost" href="country/">Country pages</a></p>
       <p class="muted about">Your logbook is saved in this browser. If you sign in with Google, it's also saved to your own private account, which only you can read. Nothing is sold or shared, and there are no ads or trackers. Place names you type into Quick add that aren't in the built-in list are looked up on OpenStreetMap's public search service.</p>
       <p class="muted about">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors via <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>. Borders by <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>. Cities by <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). Built with <a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre</a>. Pixel art made for this site.</p>
     </div>
@@ -159,14 +160,77 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <div class="boot" id="boot">
-    <div class="boot-inner">
-      <canvas id="boot-plane" width="84" height="66"></canvas>
-      <div class="boot-title">WHERE HAVE YOU BEEN?</div>
-      <div class="boot-bar"><span id="boot-progress"></span></div>
-      <div class="boot-msg" id="boot-msg">Loading the world…</div>
+  <!-- Landing view: real content, readable without JavaScript. js/landing.js turns the CTA on once the map is ready. -->
+  <section class="boot landing" id="boot" aria-labelledby="landing-title">
+    <div class="l-bar">
+      <span class="l-brand"><canvas id="boot-plane" width="84" height="66" aria-hidden="true"></canvas><img class="l-plane-static" src="assets/sprites/_plane.svg" alt="" width="28" height="22">Free travel map</span>
+      <nav aria-label="Landing"><a href="#how">How it works</a><a href="#faq">FAQ</a><a href="country/">Countries</a></nav>
     </div>
-  </div>
+    <div class="l-hero">
+      <div class="l-light" aria-hidden="true"></div>
+      <div class="l-in">
+        <h1 id="landing-title">Where have<br> you been?</h1>
+        <div class="l-copy">
+          <p class="l-lede">Colour in every country, state and city you’ve visited on an interactive globe, and collect pixel-art wonders as you go. Free, no sign-up.</p>
+          <div class="l-go">
+            <a class="l-cta" id="landing-go" href="#map" aria-describedby="boot-msg">Open the map <span aria-hidden="true">›</span></a>
+            <div class="l-status">
+              <div class="boot-bar" aria-hidden="true"><span id="boot-progress"></span></div>
+              <div class="boot-msg" id="boot-msg" role="status">Loading the world…</div>
+            </div>
+          </div>
+          <noscript><p class="l-noscript">The interactive map needs JavaScript. You can still browse every <a href="country/">country page</a>.</p></noscript>
+        </div>
+        <div class="l-stage">
+          <div class="l-map"><span class="l-map-tag">Example map</span><img src="assets/world-example.svg" alt="Example pixel world map: a few countries coloured in blue as visited, with the wonders you can collect marked in orange" width="960" height="480"></div>
+          <figure class="l-card">
+            <img src="assets/sprites/machu-picchu.svg" alt="Pixel-art sprite of Machu Picchu" width="144" height="144">
+            <figcaption><b>Machu Picchu</b><span>Peru · New 7 Wonders</span><span class="l-stamp">✓ Been there</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div class="l-ground" aria-hidden="true"></div>
+    </div>
+
+    <div class="l-more">
+      <section aria-labelledby="what-h">
+        <h2 id="what-h">What it does</h2>
+        <ul class="l-feats">
+          <li><img src="assets/sprites/_pin.svg" alt="" width="40" height="40"><div><h3>Your travel map</h3><p>Click a country to stamp it. Zoom in to colour the states, provinces and cities you’ve been to. Every country, its regions and over 200,000 towns are on the map.</p></div></li>
+          <li><img src="assets/sprites/eiffel.svg" alt="" width="40" height="40"><div><h3>Wonders to collect</h3><p>Hundreds of landmarks, from the Eiffel Tower to Victoria Falls, each with its own pixel sprite. Uncollected ones show as silhouettes until you’ve been.</p></div></li>
+          <li><img src="assets/sprites/_star.svg" alt="" width="40" height="36"><div><h3>A wishlist</h3><p>Star the places you want to go. They show on the map with a light striped tint, and tick off when you visit.</p></div></li>
+          <li><img src="assets/sprites/_plane.svg" alt="" width="40" height="32"><div><h3>Friends and stats</h3><p>See how much of the world you’ve covered, earn a passport stamp per country, and compare maps with friends.</p></div></li>
+        </ul>
+      </section>
+
+      <section id="how" aria-labelledby="how-h">
+        <h2 id="how-h">How to use it</h2>
+        <ol class="l-steps">
+          <li><b>Open the map</b> and spin the globe, or switch to the flat map at the top.</li>
+          <li><b>Tap a country</b> and choose <i>Been there</i>. Zoom in to tap its states and cities too.</li>
+          <li><b>Add a whole trip at once</b> with Quick add: type “Paris, Rome, Kyoto, Peru” and log everything in one go.</li>
+          <li><b>Keep it</b>: your map saves in this browser. Sign in with Google to sync it across your devices.</li>
+        </ol>
+      </section>
+
+      <section id="faq" aria-labelledby="faq-h">
+        <h2 id="faq-h">Questions</h2>
+        <details><summary>Is it free?</summary><p>Yes. The map, the wonders, Quick add and syncing are all free to use.</p></details>
+        <details><summary>Do I need an account?</summary><p>No. Everything works without one and saves in your browser. Signing in with Google is optional and only needed to sync between devices or to add friends.</p></details>
+        <details><summary>Where is my map saved?</summary><p>In your browser’s storage on this device. If you sign in, a copy is kept in your own private account that only you can read. You can also export a backup file from Settings.</p></details>
+        <details><summary>How does it count countries?</summary><p>The headline count uses the usual 195: the 193 UN member states plus Vatican City and Palestine. Territories such as Greenland or Puerto Rico are counted separately.</p></details>
+        <details><summary>Does it work on my phone?</summary><p>Yes. It runs in any modern browser on phones, tablets and computers, and you can add it to your home screen.</p></details>
+        <details><summary>Can I see what friends have visited?</summary><p>Yes. Pick a username in the Friends tab, send a request, and once they accept you can compare maps and see a leaderboard.</p></details>
+      </section>
+
+      <section aria-labelledby="ctry-h">
+        <h2 id="ctry-h">Explore by country</h2>
+        <p>Every country has its own page with its wonders, regions and neighbours.</p>
+        <p class="l-ctry"><a href="country/italy/">Italy</a><a href="country/japan/">Japan</a><a href="country/peru/">Peru</a><a href="country/egypt/">Egypt</a><a href="country/united-states/">United States</a><a href="country/australia/">Australia</a><a href="country/india/">India</a><a href="country/mexico/">Mexico</a><a href="country/">All countries ›</a></p>
+      </section>
+      <p class="l-back"><a class="l-cta small" href="#map" data-go>Open the map <span aria-hidden="true">›</span></a></p>
+    </div>
+  </section>
 
   <script src="vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="js/main.js"></script>

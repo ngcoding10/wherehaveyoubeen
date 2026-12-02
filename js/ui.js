@@ -1,6 +1,6 @@
 // Everything outside the map canvas: panels, popups, search, passport, stats, settings, account.
 import { store, DEFAULT_SETTINGS } from './store.js';
-import { loadStates, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc } from './data.js';
+import { loadStates, loadCountries, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc } from './data.js';
 import { LANDMARKS, LANDMARK_BY_ID, CATEGORIES } from './landmarks.js';
 import { renderSprite, renderIcon } from './sprites.js';
 import { THEMES, worldZoom } from './map.js';
@@ -761,6 +761,7 @@ export class UI {
       const { longitude: lon, latitude: lat } = pos.coords;
       this.map.setMarker('you', [lon, lat], 'You are here');
       this.map.flyTo(lon, lat, 9);
+      await loadCountries().catch(() => {});
       const cid = countryAt(lon, lat);
       let city = null;
       if (cid) {

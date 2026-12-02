@@ -1,6 +1,6 @@
 // The map: MapLibre GL with our own vector data, globe + flat projections, pixel-art landmarks.
 import { store } from './store.js';
-import { DATA, loadCountryCities, cityMinZoom, loadStates } from './data.js';
+import { DATA, loadCountryCities, cityMinZoom, dataURL } from './data.js';
 import { LANDMARKS } from './landmarks.js';
 import { renderSprite, renderIcon } from './sprites.js';
 
@@ -33,6 +33,7 @@ export class WorldMap extends EventTarget {
     this.loadedCityFeatures = new Map(); // cid -> features
     this.hd = new Map(); // cid -> high-detail state polygons
     this.popup = null;
+    this._empty = {}; // layer id -> true while its filter matches nothing (layer switched off)
   }
 
   init() {
@@ -45,6 +46,9 @@ export class WorldMap extends EventTarget {
         projection: { type: proj },
         glyphs: base + 'fonts/{fontstack}/{range}.pbf',
         sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': THEMES.midnight.ocean } }],
+        // no colour transitions while the map is being set up (each one keeps it redrawing frame after frame);
+        // the normal 300 ms fade is switched back on once the map is first idle, see _build()
+        transition: { duration: 0, delay: 0 },
       },
       center: [10, 25], zoom: worldZoom(proj, this.container), minZoom: 0, maxZoom: 17,
       attributionControl: false, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
@@ -74,16 +78,17 @@ export class WorldMap extends EventTarget {
   _build() {
     const m = this.map;
     const meta = DATA.meta;
-    // images
-    for (const key of new Set(LANDMARKS.map(l => l.sprite))) this._addCanvasImage('lm-' + key, renderSprite(key, 4));
+    // images: wonder sprites are drawn on demand, the first time the map needs each one (they only show from zoom 3)
+    m.on('styleimagemissing', e => { if (e.id.startsWith('lm-') && !m.hasImage(e.id)) this._addCanvasImage(e.id, renderSprite(e.id.slice(3), 4)); });
     this._makePins();
 
     // sources
     m.addSource('omt', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' }); // real OpenStreetMap data
-    m.addSource('countries', { type: 'geojson', data: DATA.countriesGeo, promoteId: 'id', tolerance: 0.3 });
-    m.addSource('states', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', tolerance: 0.3 });
-    // state borders arrive a moment after the map is visible
-    loadStates().then(g => m.getSource('states').setData(g)).catch(console.warn);
+    // the map's worker downloads and parses these itself, off the main thread
+    m.addSource('countries', { type: 'geojson', data: dataURL('countries.geojson'), promoteId: 'id', tolerance: 0.3 });
+    // state borders (2.4 MB) load once they can show: zoomed in past the whole-world view, or a state is in the logbook
+    m.addSource('states', { type: 'geojson', data: fc([]), promoteId: 'id', tolerance: 0.3 });
+    this._statesLoaded = false;
     m.addSource('states-hd', { type: 'geojson', data: fc([]), tolerance: 0.2 });
     m.addSource('graticule', { type: 'geojson', data: graticule() });
     m.addSource('country-labels', { type: 'geojson', data: fc(Object.entries(meta.countries).map(([id, c]) =>
@@ -110,8 +115,9 @@ export class WorldMap extends EventTarget {
     // invisible but still used for hit-testing when zoomed in (OSM detail takes over there)
     add({ id: 'countries-fill', type: 'fill', source: 'countries', paint: { 'fill-color': T.land, 'fill-opacity': ['step', ['zoom'], 1, 5, 0] } });
     m.moveLayer('countries-fill', 'landcover');
-    add({ id: 'states-hit', type: 'fill', source: 'states', paint: { 'fill-color': '#000', 'fill-opacity': 0 } });
-    add({ id: 'states-hit-hd', type: 'fill', source: 'states-hd', paint: { 'fill-color': '#000', 'fill-opacity': 0 } });
+    // invisible hit-test layers; states are only picked from zoom 3 (see _wire), so they aren't drawn below that
+    add({ id: 'states-hit', type: 'fill', source: 'states', minzoom: 3, paint: { 'fill-color': '#000', 'fill-opacity': 0, 'fill-antialias': false } });
+    add({ id: 'states-hit-hd', type: 'fill', source: 'states-hd', paint: { 'fill-color': '#000', 'fill-opacity': 0, 'fill-antialias': false } });
     add({ id: 'countries-visited', type: 'fill', source: 'countries', filter: NONE, paint: { 'fill-color': '#2ec4b6', 'fill-opacity': fillOp(0.92, 0.6, 0.38, 0.25) } });
     add({ id: 'countries-visited-hd', type: 'fill', source: 'states-hd', filter: NONE, paint: { 'fill-color': '#2ec4b6', 'fill-antialias': false, 'fill-opacity': fillOp(0.95, 0.75, 0.45, 0.28) } });
     add({ id: 'states-fill', type: 'fill', source: 'states', filter: NONE, paint: { 'fill-color': '#ffb703', 'fill-opacity': fillOp(0.95, 0.72, 0.48, 0.3) } });
@@ -219,6 +225,10 @@ export class WorldMap extends EventTarget {
       'text-anchor': 'top', 'text-offset': [0, 0.15], 'text-optional': true }, paint: { 'text-color': T.text, 'text-halo-color': T.halo, 'text-halo-width': 1.6 } });
 
     m.moveLayer('country-labels'); // country names win label placement over sprites
+    for (const l of m.getStyle().layers) if (l.filter && matchesNothing(l.filter)) this._filter(l.id, l.filter); else if (l.source === 'states-hd') this._syncVisibility(l.id);
+    m.on('zoom', () => { if (m.getZoom() >= 1.8) this.ensureStates(); });
+    m.once('idle', () => { if (m.style?.stylesheet) m.style.stylesheet.transition = { duration: 300, delay: 0 }; });
+    if (m.getZoom() >= 1.8) this.ensureStates();
     this.applyLandmarkVisibility();
     this.applyTheme();
     this.refreshVisited();
@@ -269,6 +279,13 @@ export class WorldMap extends EventTarget {
     this._applySky();
   }
 
+  /** Start drawing state borders (the map's worker fetches the file). Safe to call often. */
+  ensureStates() {
+    if (this._statesLoaded) return;
+    this._statesLoaded = true;
+    this.map.getSource('states').setData(dataURL('states.geojson'));
+  }
+
   refreshVisited() {
     const m = this.map; if (!m.getLayer('countries-fill')) return;
     const C = store.settings.colors, T = this.theme || THEMES.midnight;
@@ -286,33 +303,34 @@ export class WorldMap extends EventTarget {
     // countries whose high-detail borders are loaded draw from the HD source, the rest from the simplified one
     const hd = [...this.hd.keys()];
     const notHd = ['!', ['in', ['get', 'cid'], ['literal', hd]]];
-    m.setFilter('countries-visited', ['all', ['in', ['get', 'id'], ['literal', vc]], ['!', ['in', ['get', 'id'], ['literal', hd]]]]);
-    m.setFilter('countries-visited-hd', ['in', ['get', 'cid'], ['literal', vc]]);
-    m.setFilter('states-fill', ['all', ['in', ['get', 'id'], ['literal', vs]], notHd]);
-    m.setFilter('states-fill-hd', ['in', ['get', 'id'], ['literal', vs]]);
+    this._filter('countries-visited', ['all', ['in', ['get', 'id'], ['literal', vc]], ['!', ['in', ['get', 'id'], ['literal', hd]]]]);
+    this._filter('countries-visited-hd', ['in', ['get', 'cid'], ['literal', vc]]);
+    this._filter('states-fill', ['all', ['in', ['get', 'id'], ['literal', vs]], notHd]);
+    this._filter('states-fill-hd', ['in', ['get', 'id'], ['literal', vs]]);
     for (const l of ['countries-visited', 'countries-visited-hd']) m.setPaintProperty(l, 'fill-color', fill);
     for (const l of ['states-fill', 'states-fill-hd']) m.setPaintProperty(l, 'fill-color', C.state);
-    m.setFilter('landmark-glow', ['in', ['get', 'id'], ['literal', vl]]);
+    this._filter('landmark-glow', ['in', ['get', 'id'], ['literal', vl]]);
     // wishlist (hidden while comparing with a friend, or when switched off); places already visited drop off
     const wishOn = store.settings.showWishlist !== false && !this.compare;
     const W = wishOn ? store.wishEntries() : [];
     const vcSet = new Set(vc), vsSet = new Set(vs);
+    if (vs.length || W.some(([k]) => k.startsWith('s:'))) this.ensureStates();
     const wc = W.filter(([k]) => k.startsWith('c:')).map(([k]) => k.slice(2)).filter(c => !vcSet.has(c));
     const ws = W.filter(([k]) => k.startsWith('s:')).map(([k]) => k.slice(2)).filter(s => !vsSet.has(s));
     const wl = W.filter(([k]) => k.startsWith('l:')).map(([k]) => k.slice(2)).filter(l => !store.has('l:' + l));
     const wci = W.filter(([k]) => k.startsWith('ci:') && !store.has(k));
     const hdIds = [...this.hd.keys()];
     for (const part of ['-tint', '-hatch']) {
-      m.setFilter('wish-c' + part, ['all', ['in', ['get', 'id'], ['literal', wc]], ['!', ['in', ['get', 'id'], ['literal', hdIds]]]]);
-      m.setFilter('wish-c-hd' + part, ['in', ['get', 'cid'], ['literal', wc]]);
-      m.setFilter('wish-s' + part, ['all', ['in', ['get', 'id'], ['literal', ws]], ['!', ['in', ['get', 'cid'], ['literal', hdIds]]]]);
-      m.setFilter('wish-s-hd' + part, ['in', ['get', 'id'], ['literal', ws]]);
+      this._filter('wish-c' + part, ['all', ['in', ['get', 'id'], ['literal', wc]], ['!', ['in', ['get', 'id'], ['literal', hdIds]]]]);
+      this._filter('wish-c-hd' + part, ['in', ['get', 'cid'], ['literal', wc]]);
+      this._filter('wish-s' + part, ['all', ['in', ['get', 'id'], ['literal', ws]], ['!', ['in', ['get', 'cid'], ['literal', hdIds]]]]);
+      this._filter('wish-s-hd' + part, ['in', ['get', 'id'], ['literal', ws]]);
     }
     for (const l of ['wish-c-tint', 'wish-c-hd-tint', 'wish-s-tint', 'wish-s-hd-tint']) m.setPaintProperty(l, 'fill-color', C.wish);
-    m.setFilter('wish-c-line', ['in', ['get', 'id'], ['literal', wc]]);
-    m.setFilter('wish-s-line', ['in', ['get', 'id'], ['literal', ws]]);
+    this._filter('wish-c-line', ['in', ['get', 'id'], ['literal', wc]]);
+    this._filter('wish-s-line', ['in', ['get', 'id'], ['literal', ws]]);
     for (const l of ['wish-c-line', 'wish-s-line']) m.setPaintProperty(l, 'line-color', C.wish);
-    m.setFilter('landmark-wish', ['in', ['get', 'id'], ['literal', wl]]);
+    this._filter('landmark-wish', ['in', ['get', 'id'], ['literal', wl]]);
     m.setPaintProperty('landmark-wish', 'circle-stroke-color', C.wish);
     m.getSource('wish-cities').setData(fc(wci.filter(([, c]) => c.lat != null).map(([k, c]) => pt([c.lon, c.lat], { id: +k.slice(3), n: c.n, cid: c.c }))));
     m.setPaintProperty('landmark-glow', 'circle-color', C.landmark);
@@ -321,12 +339,24 @@ export class WorldMap extends EventTarget {
     // hide the plain dot/label for cities already shown as pins
     const ids = store.cities().map(([id]) => +id);
     const notVisited = ['!', ['in', ['get', 'id'], ['literal', ids]]];
-    m.setFilter('city-dots', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
-    m.setFilter('city-labels', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
+    this._filter('city-dots', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
+    this._filter('city-labels', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
   }
   applyLandmarkVisibility() {
-    const v = store.settings.showLandmarks === false ? 'none' : 'visible';
-    for (const l of ['landmarks', 'landmark-glow']) if (this.map.getLayer(l)) this.map.setLayoutProperty(l, 'visibility', v);
+    for (const l of ['landmarks', 'landmark-glow']) this._syncVisibility(l);
+  }
+  /** setFilter, and switch the layer off while its filter can't match anything. Every drawn layer costs
+   *  GPU time on each frame (a lot on phones and software renderers), even when it has nothing to show. */
+  _filter(id, filter) {
+    this.map.setFilter(id, filter);
+    this._empty[id] = matchesNothing(filter);
+    this._syncVisibility(id);
+  }
+  _syncVisibility(id) {
+    const m = this.map, layer = m.getLayer(id); if (!layer) return;
+    const userOff = (id === 'landmarks' || id === 'landmark-glow') && store.settings.showLandmarks === false;
+    const v = userOff || this._empty[id] || (layer.source === 'states-hd' && !this.hd.size) ? 'none' : 'visible';
+    if (m.getLayoutProperty(id, 'visibility') !== v) m.setLayoutProperty(id, 'visibility', v);
   }
   setCompare(cmp) { this.compare = cmp; this.refreshVisited(); }
   refreshColors() { this._makePins(); this.refreshVisited(); }
@@ -335,7 +365,7 @@ export class WorldMap extends EventTarget {
   applyProjection(initial) {
     const p = store.settings.projection === 'mercator' ? 'mercator' : 'globe';
     const m = this.map;
-    m.setProjection({ type: p });
+    if (!initial || m.getProjection()?.type !== p) m.setProjection({ type: p }); // re-setting it restarts the globe's animation
     this.container.classList.toggle('is-globe', p === 'globe');
     if (p === 'globe') m.setMinZoom(0);
     else {
@@ -394,6 +424,7 @@ export class WorldMap extends EventTarget {
     }));
     while (this.hd.size > 16) this.hd.delete(this.hd.keys().next().value);
     this.map.getSource('states-hd').setData(fc([...this.hd.values()].flat()));
+    for (const l of this.map.getStyle().layers) if (l.source === 'states-hd') this._syncVisibility(l.id);
     this.refreshVisited();
   }
 
@@ -407,12 +438,12 @@ export class WorldMap extends EventTarget {
       const top = m.queryRenderedFeatures(e.point, { layers: clickable });
       const c = this._countryAtPoint(e.point);
       const s = z >= 3 ? this._stateAtPoint(e.point) : '';
-      if (c !== hoverC) { hoverC = c; m.setFilter('countries-hover', ['==', ['get', 'id'], c]); }
-      if (s !== hoverS) { hoverS = s; m.setFilter('states-hover', ['all', ['==', ['get', 'id'], s], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]); m.setFilter('states-hover-hd', ['==', ['get', 'id'], s]); }
+      if (c !== hoverC) { hoverC = c; this._filter('countries-hover', ['==', ['get', 'id'], c]); }
+      if (s !== hoverS) { hoverS = s; this._filter('states-hover', ['all', ['==', ['get', 'id'], s], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]); this._filter('states-hover-hd', ['==', ['get', 'id'], s]); }
       m.getCanvas().style.cursor = top.length || c ? 'pointer' : '';
       this.dispatchEvent(new CustomEvent('hover', { detail: { country: c, state: s, point: e.point, feature: top[0] } }));
     });
-    m.on('mouseout', () => { m.setFilter('countries-hover', ['==', ['get', 'id'], '']); m.setFilter('states-hover', ['==', ['get', 'id'], '']); m.setFilter('states-hover-hd', ['==', ['get', 'id'], '']); hoverC = hoverS = '';
+    m.on('mouseout', () => { this._filter('countries-hover', ['==', ['get', 'id'], '']); this._filter('states-hover', ['==', ['get', 'id'], '']); this._filter('states-hover-hd', ['==', ['get', 'id'], '']); hoverC = hoverS = '';
       this.dispatchEvent(new CustomEvent('hover', { detail: {} })); });
     m.on('click', e => {
       const pad = 6, bb = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -449,11 +480,12 @@ export class WorldMap extends EventTarget {
     this.selected = sel;
     const m = this.map;
     const cid = sel?.type === 'country' ? sel.id : sel?.type === 'state' ? DATA.meta.states[sel.id]?.cid : '';
-    m.setFilter('sel-country', ['==', ['get', 'id'], sel?.type === 'country' ? sel.id : '']);
-    m.setFilter('sel-state', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
+    this._filter('sel-country', ['==', ['get', 'id'], sel?.type === 'country' ? sel.id : '']);
+    this._filter('sel-state', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
     if (cid) this.ensureCities([cid]).catch(console.warn);
-    m.setFilter('sel-state', ['all', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : ''], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]);
-    m.setFilter('sel-state-hd', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
+    if (sel?.type === 'state') this.ensureStates();
+    this._filter('sel-state', ['all', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : ''], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]);
+    this._filter('sel-state-hd', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
   }
 
   // ---------- camera ----------
@@ -507,4 +539,14 @@ function graticule() {
   for (let x = -180; x <= 180; x += 20) { const c = []; for (let y = -80; y <= 80; y += 2) c.push([x, y]); f.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: c }, properties: {} }); }
   for (let y = -60; y <= 80; y += 20) { const c = []; for (let x = -180; x <= 180; x += 2) c.push([x, y]); f.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: c }, properties: {} }); }
   return fc(f);
+}
+
+/** True for the filters this file uses to mean "nothing": ['==', ['get', k], ''], ['in', x, ['literal', []]],
+ *  or an 'all' that contains one of those. */
+function matchesNothing(f) {
+  if (!Array.isArray(f)) return false;
+  if (f[0] === '==' && f[2] === '' && Array.isArray(f[1]) && f[1][0] === 'get') return true;
+  if (f[0] === 'in' && Array.isArray(f[2]) && f[2][0] === 'literal' && Array.isArray(f[2][1]) && !f[2][1].length) return true;
+  if (f[0] === 'all') return f.slice(1).some(matchesNothing);
+  return false;
 }

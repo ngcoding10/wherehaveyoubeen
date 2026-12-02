@@ -1,6 +1,6 @@
 // Landing view (the #boot section in index.html). Returning visitors and deep links go straight to the
 // map as before; first-time visitors see the landing until they press "Open the map".
-import { LANDMARK_BY_ID } from './landmarks.js';
+import { lmById } from './landmarks.js';
 import { DATA } from './data.js';
 
 const el = document.getElementById('boot');
@@ -55,6 +55,6 @@ function openDeepLink() {
   const c = params.get('c'), l = params.get('l');
   let done = false;
   if (c && DATA.meta?.countries?.[c]) { ui.select('country', c, { fly: true }); done = true; }
-  else if (l && LANDMARK_BY_ID[l]) { ui.select('landmark', l, { fly: true }); done = true; }
+  else if (l && lmById(l)) { ui.select('landmark', l, { fly: true }); done = true; }
   if (done) { params.delete('c'); params.delete('l'); const q = params.toString(); history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash); }
 }

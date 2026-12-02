@@ -2,7 +2,8 @@
 // into logbook entries. Matches against the app's own data first; anything not found is
 // looked up on OpenStreetMap's free Nominatim geocoder (no API key) and snapped to our places.
 import { DATA, loadStates, loadCityIndex, loadCountryCities, fold, haversine, countryAt, stateAt, country, stateMeta } from './data.js';
-import { LANDMARKS } from './landmarks.js';
+import { allLandmarks } from './landmarks.js';
+import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, misspellingOf } from './typo.js';
 
 const ALIASES = {
   'nyc': 'new york city', 'new york': 'new york city', 'ny': 'new york city', 'manhattan': 'new york city',
@@ -46,7 +47,7 @@ function narrows(byName, place, region) {
   const n = norm(place);
   const rows = [...(byName.get(n) || []), ...(byName.get(n + ' city') || [])];
   if (rows.some(r => qualMatch(region, r[2], r[6]))) return true;
-  if (LANDMARKS.some(l => fold(l.name) === n && qualMatch(region, l.cc, ''))) return true;
+  if (allLandmarks().some(l => fold(l.name) === n && qualMatch(region, l.cc, ''))) return true;
   return (stateIdx.get(n) || []).some(sid => qualMatch(region, DATA.meta.states[sid].cid, ''));
 }
 
@@ -99,7 +100,7 @@ export async function resolveLocal({ text, qual }) {
   const cands = [];
   const cid = countryIdx.get(q) || (raw(text).length > 2 ? countryIdx.get(raw(text)) : null);
   if (cid && !qual) cands.push({ type: 'country', id: cid, label: country(cid).name, sub: country(cid).cont, cid, score: 100 });
-  for (const l of LANDMARKS) {
+  for (const l of allLandmarks()) {
     const n = fold(l.name);
     if (n === q || (q.length >= 4 && (n.startsWith(q + ' ') || n.startsWith(q))) || (q.length >= 6 && n.includes(q))) {
       if (qual && !qualMatch(qual, l.cc, '')) continue;
@@ -121,9 +122,35 @@ export async function resolveLocal({ text, qual }) {
     cands.push({ type: 'city', id: gid, label: name, sub: [sname, country(ccid)?.name].filter(Boolean).join(', '), cid: ccid,
       lat, lon, pop, score: (n === q ? 60 : 55) + Math.log10(pop + 1) * 5 });
   }
+  if (!cands.length) cands.push(...await misspelled(text, q, qual));
   cands.sort((a, b) => b.score - a.score);
   const seen = new Set();
   return cands.filter(c => { const k = c.type + c.id; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
+}
+
+/**
+ * Nothing is spelled like this: look for places it is a misspelling of ("Madird", "Bejing", "Eifel Tower").
+ * Only whole-name misspellings count, so a real but unlisted village still goes to the online lookup.
+ * Scores sit below every exact match; cities are ranked by size.
+ */
+async function misspelled(text, q, qual) {
+  if (q.replace(/ /g, '').length < 4) return [];
+  const out = [], opts = { limit: 12, minScore: 0.6 };
+  const ok = name => misspellingOf(q, name) || misspellingOf(text, name);
+  if (!qual) for (const { item: [id, c], score } of fuzzyCountries().search(q, opts)) {
+    if (ok(c.name) || ok(c.long)) out.push({ type: 'country', id, label: c.name, sub: c.cont, cid: id, score: 95 * score, typo: true });
+  }
+  for (const { item: l, score } of fuzzyLandmarks().search(q, opts)) {
+    if (ok(l.name) && qualMatch(qual, l.cc, '')) out.push({ type: 'landmark', id: l.id, label: l.name, sub: country(l.cc)?.name || '', cid: l.cc, score: 90 * score, typo: true });
+  }
+  for (const { item: [sid, s], score } of fuzzyStates().search(q, opts)) {
+    if (ok(s.name) && qualMatch(qual, s.cid, s.name)) out.push({ type: 'state', id: sid, label: s.name, sub: `${s.type || 'Region'}, ${country(s.cid)?.name}`, cid: s.cid, score: 80 * score, typo: true });
+  }
+  for (const { item: r, score } of (await fuzzyCities()).search(q, { ...opts, limit: 30 })) {
+    const [gid, name, ccid, lat, lon, pop, sname] = r;
+    if (ok(name) && qualMatch(qual, ccid, sname)) out.push({ type: 'city', id: gid, label: name, sub: [sname, country(ccid)?.name].filter(Boolean).join(', '), cid: ccid, lat, lon, pop, score: (55 + Math.log10(pop + 1) * 5) * score, typo: true });
+  }
+  return out;
 }
 
 // ---- online fallback (OpenStreetMap Nominatim, 1 request per second, no key) ----

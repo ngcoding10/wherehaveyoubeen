@@ -1,25 +1,14 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  Google sign-in + cloud save (Firebase)
-//  Paste your Firebase web-app config below to turn on "Sign in with Google".
-//  Until then the app still works and saves your logbook in this browser.
-//  Step-by-step setup: see README.md → "Turn on Google sign-in".
-// ─────────────────────────────────────────────────────────────────────────────
+// The public Firebase web config for this site. Both values are public (not secrets) and are
+// pasted from the Firebase console of the shared project (backend: github.com/ngcoding10/backend-combination):
+//   firebaseConfig   Project settings → General → Your apps → Web app → "Config"
+//   appCheckSiteKey  App Check → Apps → this web app → reCAPTCHA Enterprise site key
+// While firebaseConfig is null the app works signed-out and saves the logbook in this browser only.
 export const firebaseConfig = {
-  apiKey: "AIzaSyDrOz2rSfXEZ3hgoFv0FM35Rmfd9iFOuoc",
-  authDomain: "where-have-you-been-f130a.firebaseapp.com",
-  projectId: "where-have-you-been-f130a",
-  storageBucket: "where-have-you-been-f130a.firebasestorage.app",
-  messagingSenderId: "665291411798",
-  appId: "1:665291411798:web:8d377bbbec9fff2afa06f7",
-  measurementId: "G-B9BVX7BCGT",
+  apiKey: "AIzaSyBS9L5-lAQXibNvtXDXDeBDRXVIWRIg7v0",
+  authDomain: "combination-23e84.firebaseapp.com",
+  projectId: "combination-23e84",
+  storageBucket: "combination-23e84.firebasestorage.app",
+  messagingSenderId: "102320113071",
+  appId: "1:102320113071:web:706de406382084eb181b5a",
 };
-/* Example:
-export const firebaseConfig = {
-  apiKey: "AIza...",
-  authDomain: "your-project.firebaseapp.com",
-  projectId: "your-project",
-  storageBucket: "your-project.appspot.com",
-  messagingSenderId: "1234567890",
-  appId: "1:1234567890:web:abc123",
-};
-*/
+export const appCheckSiteKey = "6LeG7S4uAAAAABOlsa7JG8j-B_Cy7d9EWDMP8iJH";

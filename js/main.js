@@ -9,6 +9,13 @@ import { LANDMARK_BY_ID } from './landmarks.js';
 
 const bar = document.getElementById('boot-progress');
 const msg = document.getElementById('boot-msg');
+/** The map engine's stylesheet loads without blocking the first paint; the map needs it before it starts. */
+const mapCSS = () => new Promise(res => {
+  const l = document.getElementById('ml-css');
+  if (!l || l.rel === 'stylesheet' && l.sheet) return res();
+  l.addEventListener('load', res, { once: true }); l.addEventListener('error', res, { once: true });
+  setTimeout(res, 4000);
+});
 const step = (pct, text) => { bar.style.width = pct + '%'; if (text) msg.textContent = text; };
 
 (async () => {
@@ -17,7 +24,7 @@ const step = (pct, text) => { bar.style.width = pct + '%'; if (text) msg.textCon
   try {
     if (!window.maplibregl) throw new Error('Map engine failed to load');
     step(15, 'Unfolding the map…');
-    await loadCore();
+    await Promise.all([loadCore(), mapCSS()]);
     store.resolve = { stateCountry: sid => DATA.meta.states[sid]?.cid, landmarkCountry: lid => LANDMARK_BY_ID[lid]?.cc };
     step(60, 'Drawing 258 countries & 4,596 regions…');
     const map = await new WorldMap(document.getElementById('map')).init();

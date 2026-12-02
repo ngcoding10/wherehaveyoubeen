@@ -27,14 +27,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Been There">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" href="assets/fonts/press-start-2p-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="data/meta.json" as="fetch" crossorigin>
-  <link rel="preload" href="data/countries.geojson" as="fetch" crossorigin>
   <link rel="preload" href="data/cities_major.json" as="fetch" crossorigin>
   <link rel="modulepreload" href="js/main.js">
-  <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
+  <!-- map engine styles aren't needed for the first paint (the boot screen covers the map); kept before
+       style.css so the site's overrides still win -->
+  <link rel="preload" href="vendor/maplibre/maplibre-gl.css" as="style" id="ml-css" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css"></noscript>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -168,7 +169,7 @@
     </div>
   </div>
 
-  <script src="vendor/maplibre/maplibre-gl.js"></script>
+  <script defer src="vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

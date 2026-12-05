@@ -339,7 +339,7 @@ function countryPage(id) {
         <p class="cta-note">Opens the free interactive map, zoomed to ${esc(name)}. No sign-up needed.</p>
       </div>
       <div class="hero-stage">
-        <a class="map-card" href="${app}" aria-label="Open ${esc(name)} on the interactive map">${map}<span class="map-tag">Open on the map ›</span></a>
+        <a class="map-card" href="${app}" aria-label="Open on the map, zoomed to ${esc(name)}">${map}<span class="map-tag">Open on the map ›</span></a>
         ${heroArt}
       </div>
     </div>

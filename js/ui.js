@@ -724,8 +724,10 @@ export class UI {
         this._suppressPanel = true;
         const on = this.toggle(info);
         row.classList.toggle('on', store.isVisited(row.dataset.key));
+        $('.nm', row)?.setAttribute('aria-checked', row.classList.contains('on'));
         after?.();
       };
+      row.onkeydown = ev => { if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.classList.contains('nm')) { ev.preventDefault(); row.onclick(ev); } };
     });
   }
 
@@ -1420,8 +1422,10 @@ function withTypos(list, all, q) {
   return [...list, ...fuzzyIn(all, c => c.n, q, { weight: c => c.p || 0 }).filter(c => !have.has(c))];
 }
 function keyOf(c) { return ({ country: 'c:', state: 's:', city: 'ci:', landmark: 'l:' })[c.type] + c.id; }
+/** A region or city as a checklist row: its name is the checkbox (for keyboards and screen readers), › shows it on the map. */
 function ckRow(key, name, sub, style, go, cap) {
-  return `<div class="ck ${store.isVisited(key) ? 'on' : ''}" data-key="${key}" data-go="${go}" style="${style}"><span class="bx"></span><span class="nm">${esc(name)}${cap ? ' <span class="cap">★</span>' : ''}</span><span class="sub">${esc(sub || '')}</span><button class="go" title="Show on map">›</button></div>`;
+  const on = store.isVisited(key);
+  return `<div class="ck ${on ? 'on' : ''}" data-key="${key}" data-go="${go}" style="${style}"><span class="bx"></span><span class="nm" role="checkbox" aria-checked="${on}" tabindex="0">${esc(name)}${cap ? ' <span class="cap">★</span>' : ''}</span><span class="sub">${esc(sub || '')}</span><button class="go" title="Show on map" aria-label="Show ${esc(name)} on the map">›</button></div>`;
 }
 function cityData(c) { return { n: c.n, c: c.cid, s: c.sid, lat: c.lat, lon: c.lon, p: c.p }; }
 /** "Paris, Île-de-France and France" */

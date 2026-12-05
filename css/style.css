@@ -524,10 +524,10 @@ canvas { image-rendering: pixelated; }
 .trip-list { flex: 1; align-content: start; min-height: 120px; overflow-y: auto; margin-top: 8px; padding-right: 2px; }
 .trip-list .ck.locked { opacity: .6; cursor: default; }
 .trip-list .ck:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* a landmark row with a pin button uses its name as the checkbox: ring the whole row, as before */
+/* a checklist row with a map button uses its name as the checkbox: ring the whole row */
 @supports selector(:has(*)) {
-  .lm-ck .nm:focus-visible { outline: none; }
-  .lm-ck:has(> .nm:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .ck .nm:focus-visible { outline: none; }
+  .ck:has(> .nm:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 }
 .trip-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding-top: 12px; margin-top: 8px; box-shadow: 0 -2px 0 var(--line); }
 .trip-foot .trip-gap { flex: 1; }

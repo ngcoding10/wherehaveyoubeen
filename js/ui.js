@@ -1205,7 +1205,7 @@ export class UI {
     }
     if (this.quickMode === 'wish') {
       store.addMany(entries);
-      $('#quick-sheet').hidden = true;
+      this.closeSheet($('#quick-sheet'));   // focus goes back to the button that opened it
       this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
       if (store.settings.showWishlist === false) { store.setSetting('showWishlist', true); $('#toggle-wish').classList.remove('off'); }
       this.toast(`<b>☆ ${entries.length} place${entries.length === 1 ? '' : 's'} added to your wishlist</b>`, 3500);
@@ -1213,7 +1213,7 @@ export class UI {
       return;
     }
     const added = store.addMany(entries);
-    $('#quick-sheet').hidden = true;
+    this.closeSheet($('#quick-sheet'));
     this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
     this.toast(`<b>＋ ${entries.length} place${entries.length === 1 ? '' : 's'} logged</b>${added > entries.length ? ` (plus ${added - entries.length} countries/states)` : ''}`, 3500);
     this.celebrate();

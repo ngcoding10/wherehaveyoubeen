@@ -80,7 +80,7 @@ export class FriendsUI {
     const cur = social.me?.username || '';
     body.innerHTML = `<div class="p-title"><h2>${changing ? 'Change your username' : 'Pick a username'}</h2></div>
       <p class="blurb">Friends add you by this name, and it is your username in every app you sign in to with this account. ${NAME_HINT}.</p>
-      <div class="add-row"><span class="at">@</span><input class="filter-input" id="f-name" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="yourname" value="${esc(this.claimDraft ?? (cur || suggestName()))}">
+      <div class="add-row"><span class="at">@</span><input class="filter-input" id="f-name" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="yourname" aria-label="Your username" value="${esc(this.claimDraft ?? (cur || suggestName()))}">
       <button class="pix-btn primary" id="f-claim" ${this.claimBusy ? 'disabled' : ''}>${changing ? 'Save' : 'Claim'}</button></div>
       <p class="muted" id="f-claim-msg">${esc(this.claimBusy ? 'Saving…' : this.claimMsg)}</p>${changing ? `<button class="pix-btn small ghost" id="f-cancel">Cancel</button>` : ''}`;
     const inp = $('#f-name'), msg = $('#f-claim-msg');
@@ -136,7 +136,7 @@ export class FriendsUI {
         <div><b>@${esc(me.username)}</b><div class="muted">${rows.length > 1 ? `#${myRank} of ${rows.length} in ${METRICS.find(x => x[0] === m)[1].toLowerCase()}` : 'Add friends to start competing'}</div></div>
         <button class="pix-btn small ghost" id="f-rename" title="Change username">Edit</button></div>
       <div class="p-sec"><h3>ADD A FRIEND</h3>
-        <div class="add-row"><span class="at">@</span><input class="filter-input" id="f-add" maxlength="21" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="their username" value="${esc(this.prefill || '')}">
+        <div class="add-row"><span class="at">@</span><input class="filter-input" id="f-add" maxlength="21" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="their username" aria-label="Their username" value="${esc(this.prefill || '')}">
         <button class="pix-btn primary" id="f-send">Send request</button></div>
         <p class="muted f-msg ${this.msg?.ok === false ? 'bad' : ''}" id="f-msg">${this.msg ? esc(this.msg.msg) : ''}</p>
         <button class="pix-btn small" id="f-invite">🔗 Share my invite link</button></div>

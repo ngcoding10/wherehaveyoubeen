@@ -487,7 +487,7 @@ export class UI {
     const extra = type === 'city' && info.city.p ? ` · pop. ${fmtPop(info.city.p)}` : '';
     const verb = type === 'landmark' ? (on ? '★ COLLECTED' : '☆ I’VE BEEN HERE') : (on ? '✓ BEEN HERE' : 'I’VE BEEN HERE');
     return `<div class="pop-h">${icon}<div><b>${esc(info.name)}</b><small>${esc(info.sub)}${extra}</small></div></div>
-      <div class="pop-btns"><button class="pix-btn ${on ? 'primary' : ''}" data-act="toggle">${verb}</button>${!on || store.isWished(info.key) ? `<button class="pix-btn ghost star ${store.isWished(info.key) ? 'on' : ''}" data-act="wish" title="${store.isWished(info.key) ? 'Remove from wishlist' : 'Add to wishlist'}" aria-label="Wishlist">${store.isWished(info.key) ? '★' : '☆'}</button>` : ''}<button class="pix-btn ghost" data-act="explore">EXPLORE ›</button></div>`;
+      <div class="pop-btns"><button class="pix-btn ${on ? 'primary' : ''}" data-act="toggle">${verb}</button>${!on || store.isWished(info.key) ? `<button class="pix-btn ghost star ${store.isWished(info.key) ? 'on' : ''}" data-act="wish" title="${store.isWished(info.key) ? 'Remove from wishlist' : 'Add to wishlist'}" aria-label="Wishlist" aria-pressed="${store.isWished(info.key)}">${store.isWished(info.key) ? '★' : '☆'}</button>` : ''}<button class="pix-btn ghost" data-act="explore">EXPLORE ›</button></div>`;
   }
   wirePopup(el) {
     paintSprites(el);
@@ -526,8 +526,8 @@ export class UI {
       ${type === 'landmark' ? `<p class="blurb">${esc(info.lm.blurb)}</p>` : ''}
       <div class="kv" id="kv"></div>
       <button class="pix-btn been ${on ? 'on' : ''}" style="--btn-on:${col}" id="been-btn"><span class="box">${on ? '✓' : ''}</span>${on ? (type === 'landmark' ? 'COLLECTED' : 'BEEN HERE') : 'I’VE BEEN HERE'}</button>
-      ${on ? `<div class="field"><span>When (optional)</span><input type="month" id="f-date" value="${esc(item.d || '')}"></div>
-             <div class="field"><span>Notes</span><textarea id="f-note" placeholder="Best meal, who you went with, what you'd do again…">${esc(item.note || '')}</textarea></div>` : ''}
+      ${on ? `<label class="field"><span>When (optional)</span><input type="month" id="f-date" value="${esc(item.d || '')}"></label>
+             <label class="field"><span>Notes</span><textarea id="f-note" placeholder="Best meal, who you went with, what you'd do again…">${esc(item.note || '')}</textarea></label>` : ''}
       <div id="explore-extra"></div>`;
     $$('[data-go]', body).forEach(a => a.onclick = () => { const [t, i, c] = a.dataset.go.split(':'); this.select(t, i, { fly: true, props: { cid: c } }); });
     $('#been-btn').onclick = () => this.toggle(info);
@@ -578,8 +578,8 @@ export class UI {
     el.innerHTML = `<button class="pix-btn small trip-open" id="trip-open">＋ Which cities &amp; sights did you visit?</button>
       ${lms.length ? `<div class="p-sec"><h3>WONDERS HERE <span>${lms.length}</span></h3><div class="lm-chips">${lms.map(l => lmChip(l)).join('')}</div></div>` : ''}
       <div id="sights-by-city"></div>
-      <div class="p-sec"><h3>REGIONS <span>${info.meta.nstates}</span></h3><input class="filter-input" id="st-filter" placeholder="Filter regions…"><div class="ck-list" id="st-list" style="margin-top:8px"></div></div>
-      <div class="p-sec"><h3>CITIES & TOWNS <span>${info.meta.ncities.toLocaleString()}</span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading cities…</div></div></div>`;
+      <div class="p-sec"><h3>REGIONS <span>${info.meta.nstates}</span></h3><input class="filter-input" id="st-filter" placeholder="Filter regions…" aria-label="Filter regions"><div class="ck-list" id="st-list" style="margin-top:8px"></div></div>
+      <div class="p-sec"><h3>CITIES & TOWNS <span>${info.meta.ncities.toLocaleString()}</span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…" aria-label="Find a city or town"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading cities…</div></div></div>`;
     paintSprites(el);
     this.wireLmToggles(el, () => { this.updateExploreCounts(); this._sbcCounts?.(); });
     $('#trip-open').onclick = () => this.openTrip(cid);
@@ -621,7 +621,7 @@ export class UI {
     const sid = this.sel.id, cid = info.cid, C = store.settings.colors;
     const lms = LANDMARKS.filter(l => l.cc === cid && this.lmState(l) === sid);
     el.innerHTML = `${lms.length ? `<div class="p-sec"><h3>WONDERS HERE</h3><div class="lm-chips">${lms.map(l => lmChip(l)).join('')}</div></div>` : ''}
-      <div class="p-sec"><h3>CITIES & TOWNS <span id="st-count"></span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading…</div></div></div>`;
+      <div class="p-sec"><h3>CITIES & TOWNS <span id="st-count"></span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…" aria-label="Find a city or town"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading…</div></div></div>`;
     paintSprites(el); this.wireLmToggles(el);
     const map = await this.countryCityMap(cid).catch(() => new Map());
     if (this.sel?.id !== sid) return;
@@ -800,7 +800,7 @@ export class UI {
     const byCont = {};
     for (const cid of cs) { const c = country(cid); (byCont[c?.cont || 'Other'] ||= []).push(cid); }
     const cities = store.cities(), states = store.visitedStates(), lms = store.landmarks();
-    let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap">＋ Quick add</button></div>`;
+    let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…" aria-label="Filter your logbook"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap">＋ Quick add</button></div>`;
     for (const cont of [...CONTINENTS, 'Seven seas (open ocean)', 'Other']) {
       const list = byCont[cont]; if (!list) continue;
       list.sort((a, b) => country(a).name.localeCompare(country(b).name));
@@ -881,7 +881,7 @@ export class UI {
     const open = this._sgOpen ||= new Set();
     body.innerHTML = `${sw}<div class="kv" style="margin-top:12px"><span><b id="sg-got">${got}</b> / ${SIGHTS.length} city sights ticked</span></div>
       <p class="muted">Famous sights in ${new Set(SIGHTS.map(l => l.gid)).size} of the most-visited cities. They don't count toward the Wonders collection. Open a country and tap the sights you've been to.</p>
-      <input class="filter-input" id="sg-filter" placeholder="Filter countries…" style="margin:6px 0 8px">
+      <input class="filter-input" id="sg-filter" placeholder="Filter countries…" aria-label="Filter countries" style="margin:6px 0 8px">
       <div class="sg-list">${rows.map(([cc, [g, n]]) => `<div class="sg-c" data-cc="${cc}" data-name="${esc(fold(country(cc)?.name || cc))}"><button class="lb-row sg-row" aria-expanded="${open.has(cc)}">${flagHTML(cc)}<span class="nm">${esc(country(cc)?.name || cc)}</span><span class="cnt">${g}/${n}</span><span class="chev">›</span></button><div class="sg-body"></div></div>`).join('')}</div>`;
     const counts = () => {
       const g = $('#sg-got', body); if (g) g.textContent = SIGHTS.filter(l => store.has('l:' + l.id)).length;
@@ -1170,9 +1170,9 @@ export class UI {
     $('#quick-results').innerHTML = rows.map((r, i) => `<div class="qr ${r.on ? '' : 'off'}" data-i="${i}">
       <span class="st" title="${r.status === 'found-online' ? 'Found on OpenStreetMap' : ''}">${icon(r)}</span>
       <span class="q" title="${esc(r.q.text + (r.q.qual ? ', ' + r.q.qual : ''))}">${esc(r.q.text)}${r.q.qual ? `<small class="muted">, ${esc(r.q.qual)}</small>` : ''}</span>
-      ${r.cands.length ? `<select>${r.cands.map((c, j) => `<option value="${j}" ${j === r.pick ? 'selected' : ''}>${esc(candLabel(c))}${this.quickMode === 'wish' ? (store.isWished(keyOf(c)) ? ' ★ already on wishlist' : store.isVisited(keyOf(c)) ? ' ✓ already visited' : '') : store.has(keyOf(c)) ? ' ✓ already logged' : ''}</option>`).join('')}</select>`
+      ${r.cands.length ? `<select aria-label="Match for ${esc(r.q.text)}">${r.cands.map((c, j) => `<option value="${j}" ${j === r.pick ? 'selected' : ''}>${esc(candLabel(c))}${this.quickMode === 'wish' ? (store.isWished(keyOf(c)) ? ' ★ already on wishlist' : store.isVisited(keyOf(c)) ? ' ✓ already visited' : '') : store.has(keyOf(c)) ? ' ✓ already logged' : ''}</option>`).join('')}</select>`
         : `<span class="nf">${r.status === 'none' ? 'Couldn’t find this place, so check the spelling' : r.status === 'online' ? 'Not in our list, so searching online…' : 'Searching…'}</span>`}
-      <button class="skip" title="${r.on ? 'Skip' : 'Include'}">${r.on ? '✕' : '↺'}</button></div>`).join('');
+      <button class="skip" title="${r.on ? 'Skip' : 'Include'}" aria-label="${r.on ? 'Skip' : 'Include'} ${esc(r.q.text)}">${r.on ? '✕' : '↺'}</button></div>`).join('');
     $$('#quick-results .qr').forEach(el => {
       const r = rows[+el.dataset.i];
       const sel = $('select', el); if (sel) sel.onchange = () => { r.pick = +sel.value; };
@@ -1355,7 +1355,7 @@ export class UI {
   renderAccount() {
     const card = $('#account-card'), u = cloud.user;
     const G = `<svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
-    const head = `<div class="sheet-head"><h2>YOUR ACCOUNT</h2><button class="x" data-close>✕</button></div>`;
+    const head = `<div class="sheet-head"><h2>YOUR ACCOUNT</h2><button class="x" data-close aria-label="Close">✕</button></div>`;
     if (!cloud.enabled) {
       card.innerHTML = `${head}<p class="blurb">Google sign-in isn’t switched on for this copy of the app yet. Your logbook is being <b>saved in this browser</b> in the meantime (and you can export it from 🎨).</p>
         <p class="muted">Once sign-in is on, anything you logged here will be merged into your account the first time you sign in.</p>`;

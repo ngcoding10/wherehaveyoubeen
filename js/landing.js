@@ -15,16 +15,27 @@ function hasLogbook() {
 const params = new URLSearchParams(location.search);
 const deepLink = ['c', 'l', 'add'].some(k => params.has(k));
 
+// While the landing covers the app, keep Tab and screen readers out of the controls hidden behind it.
+let covered = [];
+function coverApp(on) {
+  for (const n of covered) n.removeAttribute('inert');
+  covered = on ? [...document.body.children].filter(n => n !== el && !n.inert && n.id !== 'toast' && !['SCRIPT', 'NOSCRIPT'].includes(n.tagName)) : [];
+  for (const n of covered) n.setAttribute('inert', '');
+}
+if (!el.hidden) coverApp(true);
+
 export function dismissLanding() {
   if (!ready) { wanted = true; msg.textContent = 'Almost there… opening the map as soon as it’s ready.'; return; }
   el.classList.add('done');
   el.setAttribute('inert', '');
   el.setAttribute('aria-hidden', 'true');
+  coverApp(false);
   setTimeout(() => { el.hidden = true; }, 500);
   document.getElementById('search')?.focus({ preventScroll: true });
 }
 export function showLanding() {
   el.hidden = false; el.removeAttribute('inert'); el.removeAttribute('aria-hidden');
+  coverApp(true);
   el.scrollTop = 0;
   requestAnimationFrame(() => { el.classList.remove('done'); go.focus({ preventScroll: true }); });
 }

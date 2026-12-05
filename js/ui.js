@@ -370,7 +370,7 @@ export class UI {
   wireLmToggles(root, after, opts) {
     for (const el of $$('[data-lmt]', root)) {
       el.onclick = ev => { if (!ev.target.closest('[data-loc]')) this.tapLm(el.dataset.key, after, opts); };
-      if (el.tagName !== 'BUTTON') el.onkeydown = ev => { if ((ev.key === ' ' || ev.key === 'Enter') && ev.target === el) { ev.preventDefault(); this.tapLm(el.dataset.key, after, opts); } };
+      if (el.tagName !== 'BUTTON') el.onkeydown = ev => { if ((ev.key === ' ' || ev.key === 'Enter') && (ev.target === el || ev.target.getAttribute('role') === 'checkbox')) { ev.preventDefault(); this.tapLm(el.dataset.key, after, opts); } };
     }
     for (const b of $$('[data-loc]', root)) b.onclick = ev => { ev.stopPropagation(); this.select('landmark', b.dataset.loc, { fly: true }); };
   }
@@ -388,7 +388,8 @@ export class UI {
   markLm(key, on, animate) {
     for (const el of $$(`[data-lmt][data-key="${key}"]`)) {
       el.classList.toggle('on', on);
-      el.setAttribute(el.getAttribute('role') === 'checkbox' ? 'aria-checked' : 'aria-pressed', on);
+      const box = el.getAttribute('role') === 'checkbox' ? el : $('[role=checkbox]', el);
+      if (box) box.setAttribute('aria-checked', on); else el.setAttribute('aria-pressed', on);
       if (animate) { el.classList.remove('just', 'unjust'); void el.offsetWidth; el.classList.add(on ? 'just' : 'unjust'); }
     }
   }
@@ -661,7 +662,14 @@ export class UI {
       let before = wasOn();
       if (list) this.wireLmToggles(list, key => {
         // ticking a sight can log the city itself: then redraw so the button, date and notes show it
-        if (wasOn() !== before) { before = wasOn(); this.renderPanel(); return this.markLm(key, store.has(key), true); }
+        // (keeping keyboard focus on the row that was ticked)
+        if (wasOn() !== before) {
+          before = wasOn();
+          const focused = list.contains(document.activeElement);
+          this.renderPanel();
+          if (focused) $(`#city-lm-list [data-key="${key}"] [role=checkbox]`)?.focus({ preventScroll: true });
+          return this.markLm(key, store.has(key), true);
+        }
         const c = $('#city-lm-count'); if (c) c.textContent = `${got()}/${lms.length}`; this.updateExploreCounts();
       });
       this.renderNearby($('#city-near', el), info.lngLat, 80, null, new Set(lms.map(l => l.id)));
@@ -1420,10 +1428,11 @@ function cityData(c) { return { n: c.n, c: c.cid, s: c.sid, lat: c.lat, lon: c.l
 function listNames(names) { const n = [...new Set(names)].map(x => `<b>${esc(x)}</b>`); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
 /** The "show it on the map" button every landmark carries: the only way a landmark list navigates. */
 function locBtn(l, cls = 'loc') { return `<button class="${cls}" data-loc="${l.id}" title="Show on map" aria-label="Show ${esc(l.name)} on the map">${ICON.pin}</button>`; }
-/** One landmark as a checklist row: tapping it ticks it (data-lmt), the pin shows it on the map. */
+/** One landmark as a checklist row: tapping it ticks it (data-lmt), the pin shows it on the map. For keyboards and
+ *  screen readers the checkbox is the row itself, or its name when the row has a pin (a button can't sit inside a checkbox). */
 function lmRow(l, { noGo } = {}) {
-  const on = store.has('l:' + l.id);
-  return `<div class="ck lm-ck ${on ? 'on' : ''}" data-lmt data-key="l:${l.id}" role="checkbox" aria-checked="${on}" tabindex="0" style="--ck:var(--c-landmark)"><span class="bx"></span><canvas data-sprite="${l.sprite}"></canvas><span class="nm">${esc(l.name)}</span>${l.sight ? '' : '<span class="sub">★ wonder</span>'}${noGo ? '' : locBtn(l, 'go loc')}</div>`;
+  const on = store.has('l:' + l.id), box = `role="checkbox" aria-checked="${on}" tabindex="0"`;
+  return `<div class="ck lm-ck ${on ? 'on' : ''}" data-lmt data-key="l:${l.id}" ${noGo ? box + ' ' : ''}style="--ck:var(--c-landmark)"><span class="bx"></span><canvas data-sprite="${l.sprite}"></canvas><span class="nm"${noGo ? '' : ' ' + box}>${esc(l.name)}</span>${l.sight ? '' : '<span class="sub">★ wonder</span>'}${noGo ? '' : locBtn(l, 'go loc')}</div>`;
 }
 /** A landmark chip (country, region and nearby lists): tap ticks it, the pin shows it on the map. */
 function lmChip(l, extra) {

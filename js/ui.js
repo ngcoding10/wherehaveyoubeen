@@ -497,6 +497,19 @@ export class UI {
     const w = $('[data-act=wish]', el); if (w) w.onclick = () => this.toggleWish(this.sel.info);
     $('[data-act=explore]', el).onclick = () => { this.map.closePopup(); this.flyToSel(); this.setTab('explore'); };
   }
+  // Escape closes the map popup when it was pressed in the popup, on the map, or with nothing in
+  // particular focused (not while typing in search or using the side panel, whose own Escape handling
+  // stays as it was). `from` is the key's target: the search box blurs itself on Escape before this
+  // runs, so the focused element afterwards can't tell us where Escape was pressed. Focus that was
+  // inside the popup goes to the map, so it isn't lost with the popup.
+  escapePopup(from) {
+    const pop = this.map.popup; if (!pop?.isOpen()) return;
+    const canvas = this.map.map.getCanvas();
+    const inPop = pop.getElement()?.contains(from);
+    if (!(inPop || from === canvas || from === document.body || from === document.documentElement || !from)) return;
+    this.map.closePopup();
+    if (inPop) canvas.focus({ preventScroll: true });
+  }
 
   // ───────────────────────── panel ─────────────────────────
   renderPanel(resetScroll) {
@@ -1102,7 +1115,11 @@ export class UI {
   wireSheets() {
     $$('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) this.closeSheet(s); }));
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') $$('.sheet').forEach(s => { if (!s.hidden) this.closeSheet(s); });
+      if (e.key === 'Escape') {
+        const open = $$('.sheet').filter(s => !s.hidden);
+        if (open.length) open.forEach(s => this.closeSheet(s));
+        else this.escapePopup(e.target);
+      }
       // keep Tab inside an open dialog
       if (e.key === 'Tab') {
         const open = $$('.sheet').find(s => !s.hidden); if (!open) return;

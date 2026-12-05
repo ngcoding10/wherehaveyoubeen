@@ -597,7 +597,7 @@ export class UI {
     drawStates();
     $('#st-filter').oninput = drawStates;
     const map = await this.countryCityMap(cid).catch(() => new Map());
-    if (this.sel?.id !== cid) return;
+    if (this.sel?.id !== cid || !el.isConnected) return;   // another place or tab was opened while the cities loaded
     this.renderSightsByCity($('#sights-by-city'), cid, map);
     const all = [...map.values()];
     const drawCities = () => {
@@ -625,7 +625,7 @@ export class UI {
       <div class="p-sec"><h3>CITIES & TOWNS <span id="st-count"></span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…" aria-label="Find a city or town"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading…</div></div></div>`;
     paintSprites(el); this.wireLmToggles(el);
     const map = await this.countryCityMap(cid).catch(() => new Map());
-    if (this.sel?.id !== sid) return;
+    if (this.sel?.id !== sid || !el.isConnected) return;
     const all = [...map.values()].filter(c => c.sid === sid);
     $('#st-count').textContent = all.length.toLocaleString();
     let limit = 80;

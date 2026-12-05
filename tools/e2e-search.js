@@ -9,6 +9,12 @@ let failed = 0, total = 0;
 function check(name, ok, detail = '') { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { try { const v = await fn(); if (v) return v; } catch { } if (Date.now() > end) return null; await sleep(50); } }
+// First-time visitors see the landing view until they press "Open the map"; returning visitors skip it.
+async function openMap(page) {
+  await page.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 });
+  await page.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); });
+  await page.waitForSelector('#boot.done', { state: 'attached', timeout: 60000 });
+}
 
 (async () => {
   const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined;
@@ -23,7 +29,7 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { t
   page.on('request', r => { if (/nominatim/.test(r.url())) online.push(r.url()); });
   try {
     await page.goto(BASE + '/');
-    await page.waitForSelector('#boot.done', { timeout: 60000 });
+    await openMap(page);
 
     // ───── main search ─────
     const search = async q => {

@@ -47,6 +47,7 @@ canvas { image-rendering: pixelated; }
 #stars::after { background-size: 520px 520px; opacity: .5; animation: twinkle 5s steps(2) infinite; }
 @keyframes twinkle { 50% { opacity: .15; } }
 .maplibregl-canvas { outline: none; }
+.maplibregl-canvas:focus-visible { outline-offset: -3px; }   /* the map fills the screen: draw its keyboard focus ring inside the edge */
 
 /* pixel frame used by cards & buttons: notched corners */
 .pix-frame {

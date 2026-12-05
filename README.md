@@ -69,6 +69,14 @@ because browsers block loading the data files that way.
 The site is published with **Settings → Pages → Deploy from a branch → `main` / root**. Every
 push to `main` goes live within a minute or two. There's no build step.
 
+### Contact email and site address
+
+`tools/site.json` holds the site's public address and its contact email. The contact email is empty
+for now, so the Contact, Privacy and Terms pages say there's no email yet and point people to GitHub
+issues and the in-app export and delete instead. To add one, set `"contact_email"` and run
+`python3 tools/site.py`: the email sentences appear on all three pages and the fallback text goes.
+The same script rewrites every page's links and `sitemap.xml` when `"base_url"` changes.
+
 ## Sign-in and the backend
 
 Google sign-in and cloud saving use Firebase. **The backend is not in this repo.** The

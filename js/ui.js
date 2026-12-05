@@ -108,7 +108,8 @@ export class UI {
   }
   setTab(tab) {
     this.tab = tab;
-    $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    $$('.tabs button').forEach(b => { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
+    $('#panel-body').setAttribute('aria-labelledby', 'tab-' + tab);
     if (this.isPhone() && this.sheetState === 'peek') this.setSheet('half');
     this.renderPanel(true);
   }

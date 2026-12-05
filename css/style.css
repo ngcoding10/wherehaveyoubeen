@@ -263,7 +263,7 @@ canvas { image-rendering: pixelated; }
 .field input:focus, .field textarea:focus, .filter-input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* lists with checkboxes */
-.ck-list { display: grid; gap: 2px; }
+.ck-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }   /* one column that never grows past the panel: long names end in … */
 .ck { display: flex; align-items: center; gap: 10px; padding: 7px 8px; cursor: pointer; font-size: 14px; user-select: none; }
 .ck:hover { background: var(--bg-2); }
 .ck .bx { width: 16px; height: 16px; flex: none; box-shadow: inset 0 0 0 2px var(--ink-3); display: grid; place-items: center; }

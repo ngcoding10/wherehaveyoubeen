@@ -387,6 +387,7 @@ canvas { image-rendering: pixelated; }
 /* markers */
 .pix-marker { cursor: pointer; filter: drop-shadow(2px 2px 0 rgba(0,0,0,.35)); }
 .pix-marker canvas { display: block; width: 42px; }
+.pix-marker.pix-home canvas { width: 21px; } /* home base: small, so it marks the spot without covering the map */
 .pix-you canvas { width: 30px; animation: pulse 1.2s steps(3) infinite; }
 @keyframes pulse { 50% { transform: scale(1.25); } }
 

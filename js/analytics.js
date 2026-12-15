@@ -44,3 +44,43 @@
   if (document.readyState === 'complete') whenIdle();
   else window.addEventListener('load', whenIdle, { once: true });
 })();
+
+// Google AdSense. Empty ADSENSE_CLIENT = no ads and nothing loads. Set it (and AD_SLOTS) with
+// `python3 tools/go_live.py --adsense ca-pub-... --slot NAME=ID` rather than by hand.
+// AD_SLOTS maps each ad space on a page (its data-ad-slot or data-slot name, or 'default') to an ad unit ID.
+// A space with no unit ID is removed; with no unit IDs at all, Auto ads (switched on in AdSense) place the ads.
+// Consent: the Consent Mode defaults above apply, and AdSense's own consent message (Privacy & messaging) updates them.
+(function () {
+  var ADSENSE_CLIENT = '';
+  var AD_SLOTS = {};
+  if (!/^ca-pub-\d+$/.test(ADSENSE_CLIENT)) return;
+
+  function start() {
+    var s = document.createElement('script');
+    s.async = true;
+    s.crossOrigin = 'anonymous';
+    s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + ADSENSE_CLIENT;
+    document.head.appendChild(s);
+    var boxes = document.querySelectorAll('.ad-slot');
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      var id = AD_SLOTS[box.getAttribute('data-ad-slot') || box.getAttribute('data-slot') || 'default'] || AD_SLOTS['default'];
+      if (!id) { box.parentNode.removeChild(box); continue; }
+      var ins = document.createElement('ins');
+      ins.className = 'adsbygoogle';
+      ins.style.display = 'block';
+      ins.setAttribute('data-ad-client', ADSENSE_CLIENT);
+      ins.setAttribute('data-ad-slot', id);
+      ins.setAttribute('data-ad-format', 'auto');
+      ins.setAttribute('data-full-width-responsive', 'true');
+      box.textContent = '';
+      box.appendChild(ins);
+      box.removeAttribute('aria-hidden');
+      box.classList.add('ad-on');
+      document.body.classList.add('ads');
+      (window.adsbygoogle = window.adsbygoogle || []).push({});
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+})();

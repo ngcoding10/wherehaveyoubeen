@@ -222,7 +222,7 @@ function shell({ up, title, desc, canonical, body, jsonld, ogImage }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
-<title>${esc(title)}</title>
+<title>${esc(title.length > 70 ? title.replace(' · Where Have You Been?', '') : title)}</title>
 <meta name="description" content="${esc(desc)}">
 <link rel="canonical" href="${canonical}">
 <meta name="theme-color" content="#0b1a33">

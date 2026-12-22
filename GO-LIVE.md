@@ -3,6 +3,16 @@
 Everything in the code is ready. Ads are off and nothing loads until a publisher ID is set. These are the steps that only
 the owner can do (buying the domain, the Google account), each followed by the one command that finishes it.
 
+## Google Search Console
+The site can be listed by Google as it is: every page is in the sitemap, has its own address, title and description, and none is
+blocked. Search Console makes that faster and shows which searches bring people. Only you can do this part, with your Google account:
+1. Open <https://search.google.com/search-console>, choose **URL prefix** and enter `https://ngcoding10.github.io/wherehaveyoubeen/` (with the `/` at the end), or the new
+   domain once you have one.
+2. Under **HTML tag**, copy the code and run `python3 tools/go_live.py --google-verify '<the tag>'`, push, wait a minute for the page to be published, and press **Verify**.
+3. Under **Sitemaps**, add `sitemap.xml`.
+4. Under **URL inspection**, paste the home page and press **Request indexing**. Listing takes from a few days to a few weeks, and
+   nobody can promise a position.
+
 ## 1. Domain (planned name: `beenmap`)
 1. Buy the domain from any registrar (e.g. Cloudflare, Porkbun, Namecheap).
 2. Add these DNS records at the registrar:

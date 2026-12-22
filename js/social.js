@@ -90,7 +90,7 @@ function syncFriendSubs(list) {
   for (const fid of list) {
     if (friendSubs.has(fid)) continue;
     friendSubs.set(fid, F.onSnapshot(F.doc(db, PROFILES, fid),
-      s => { if (s.exists()) social.friends.set(fid, { uid: fid, ...s.data() }); emit(); },
+      s => { if (s.exists()) social.friends.set(fid, cleanFriend(fid, s.data())); emit(); },
       () => {
         // not allowed (yet): they removed you, or their side of the friendship is still saving. Retry a few times.
         social.friends.delete(fid); friendSubs.delete(fid); emit();
@@ -98,6 +98,23 @@ function syncFriendSubs(list) {
         if (tries <= 4) setTimeout(() => { if ((social.me?.friends || []).includes(fid)) syncFriendSubs(social.me.friends); }, 1500 * tries);
       }));
   }
+}
+
+/** A friend's profile as this app expects it. Their browser wrote it, so nothing in it is taken on trust: numbers are
+ *  numbers, lists are lists of short plain ids, and anything else is dropped. */
+const ID = /^[A-Za-z0-9_.+?~-]{1,40}$/;   // state ids can hold + and ? ("GAZ+00?")
+export function cleanFriend(fid, d) {
+  const num = v => (typeof v === 'number' && isFinite(v) && v > 0 ? v : 0);
+  const ids = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && ID.test(x)) : []);
+  const st = d?.stats || {}, vi = d?.visited || {};
+  return {
+    uid: fid,
+    username: typeof d?.username === 'string' && d.username ? d.username.slice(0, 20) : '?',
+    name: typeof d?.name === 'string' ? d.name.slice(0, 40) : '',
+    stats: Object.fromEntries(['countries', 'territories', 'states', 'cities', 'wonders', 'world', 'continents'].map(k => [k, num(st[k])])),
+    visited: { c: ids(vi.c), s: ids(vi.s), l: ids(vi.l),
+      ci: (Array.isArray(vi.ci) ? vi.ci : []).filter(x => x && Number.isFinite(x.i)).map(x => ({ i: x.i, n: String(x.n || '').slice(0, 100), c: ID.test(x.c) ? String(x.c) : '' })) },
+  };
 }
 
 /** What friends can see about you (the username is kept in step with the account, never set here). */

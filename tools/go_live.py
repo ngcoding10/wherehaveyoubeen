@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Put the site on its own domain and switch on Google AdSense, in one command.
+"""Verify the site with Google Search Console, put it on its own domain and switch on Google AdSense.
 
+    python3 tools/go_live.py --google-verify CODE                          # prove to Search Console the site is yours
     python3 tools/go_live.py --domain example.com                          # move to the domain
     python3 tools/go_live.py --adsense ca-pub-1234567890123456             # switch ads on
     python3 tools/go_live.py --slot NAME=1234567890                         # one ad unit per ad space
     python3 tools/go_live.py --domain example.com --adsense ca-pub-...      # all at once
 
+--google-verify  puts Google's verification tag on the home page. Paste the code or the whole tag Search Console shows
+           under "HTML tag".
 --domain   writes the CNAME file GitHub Pages reads, and replaces the current address (taken from the
            Sitemap line of robots.txt) in canonical links, Open Graph tags, the sitemap, robots.txt and the
            page builders in tools/, so a rebuild keeps the new address.
@@ -84,6 +87,23 @@ def set_domain(domain):
     print(f'address moved from {old} to {new}')
 
 
+def set_verification(code):
+    """Put Google's <meta name="google-site-verification"> on the home page, where Search Console looks for it."""
+    m = re.search(r'content=["\']([^"\']+)["\']', code)
+    code = (m[1] if m else code).strip().removeprefix('google-site-verification=')
+    if not re.fullmatch(r'[\w-]{20,100}', code, re.ASCII):
+        sys.exit(f'that does not look like a Search Console code (about 43 letters, digits, - and _): {code}')
+    home = os.path.join(SITE, 'index.html')
+    text = read(home)
+    out = re.sub(r'[ \t]*<meta name="google-site-verification" content="[^"]*">\n', '', text)
+    out, n = re.subn(r'(\n(\s*)<meta name="viewport"[^>]*>\n)',
+                     lambda m: f'{m[1]}{m[2]}<meta name="google-site-verification" content="{code}">\n', out, count=1)
+    if not n:
+        sys.exit('could not find the viewport tag in index.html to put the Search Console tag after')
+    if out != text:
+        write(home, out)
+
+
 def set_adsense(pub):
     if not re.fullmatch(r'ca-pub-\d{10,20}', pub):
         sys.exit(f'publisher ID should look like ca-pub-1234567890123456, not {pub}')
@@ -126,13 +146,16 @@ def set_slots(pairs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--google-verify', metavar='CODE')
     ap.add_argument('--domain')
     ap.add_argument('--adsense')
     ap.add_argument('--slot', action='append', default=[])
     a = ap.parse_args()
-    if not (a.domain or a.adsense or a.slot):
+    if not (a.google_verify or a.domain or a.adsense or a.slot):
         ap.print_help()
         return 2
+    if a.google_verify:
+        set_verification(a.google_verify)
     if a.domain:
         set_domain(a.domain)
     if a.adsense:

@@ -60,8 +60,14 @@ async function open(browser, url, log) {
   page.on('console', m => { if (['warning', 'error'].includes(m.type())) log.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', e => log.push(`[pageerror] ${e.message}`));
   await page.goto(url);
-  await page.waitForSelector('#boot.done', { timeout: 60000 });
+  await pastStart(page);
   return { context, page };
+}
+/** Past the start page, which first-time visitors see until they press "Open the map" (js/landing.js). */
+async function pastStart(page) {
+  await page.waitForSelector('#boot.ready, #boot.done', { state: 'attached', timeout: 60000 });
+  if (!(await page.$('#boot.done'))) await page.click('#landing-go');
+  await page.waitForSelector('#boot.done', { state: 'attached', timeout: 60000 });
 }
 const state = page => page.evaluate(inPage.state);
 const waitState = (page, fn, ms) => until(async () => { const s = await state(page); return fn(s) ? s : null; }, ms);
@@ -104,7 +110,7 @@ const board = page => page.$$eval('.board .lb .nm', els => els.map(e => e.textCo
       page.on('request', r => urls.push(r.url()));
       page.on('pageerror', e => logN.push(e.message));
       await page.goto(BASE + '/');
-      await page.waitForSelector('#boot.done', { timeout: 60000 });
+      await pastStart(page);
       await page.evaluate(() => import('/js/store.js').then(m => m.store.set('c:FR')));
       await page.click('#account-btn');
       const acct = await page.textContent('#account-card');
@@ -146,7 +152,7 @@ const board = page => page.$$eval('.board .lb .nm', els => els.map(e => e.textCo
     // wipe the browser copy; after a reload the places must come back from the cloud
     await A.page.evaluate(() => localStorage.removeItem('whyb.logbook.v1'));
     await A.page.reload();
-    await A.page.waitForSelector('#boot.done', { timeout: 60000 });
+    await pastStart(A.page);
     const back = await waitState(A.page, s => s.user && s.places.includes('c:JP') && s.places.includes('ci:2988507'));
     check('after reload (browser copy wiped) the places come back from whyb_users', !!back, back ? back.places.join(',') : JSON.stringify(await state(A.page)));
 
@@ -268,7 +274,7 @@ const board = page => page.$$eval('.board .lb .nm', els => els.map(e => e.textCo
     const notHere = await until(async () => { const m = await A.page.textContent('#f-msg'); return m || null; });
     check('a request to someone with a username but no profile here gives a clear message', /isn’t on Where Have You Been yet\. Send them your invite link\./.test(notHere || '') && (await doc(`whyb_requests/${uidC}_${uidA}`)) === null, String(notHere));
     await C.page.reload();
-    await C.page.waitForSelector('#boot.done', { timeout: 60000 });
+    await pastStart(C.page);
     const cReady = await waitState(C.page, s => s.social === 'ready' || s.social === 'need-username' || s.social === 'error');
     check('C is not asked for a username again; the whyb profile is created with it', cReady?.social === 'ready' && cReady.me?.username === nameC && (await doc(`whyb_profiles/${uidC}`))?.username === nameC, JSON.stringify({ social: cReady?.social, me: cReady?.me?.username }));
 
@@ -316,7 +322,7 @@ const board = page => page.$$eval('.board .lb .nm', els => els.map(e => e.textCo
       JSON.stringify({ state: bOff && { user: !!bOff.user, off: bOff.off, social: bOff.social }, users: await doc(`whyb_users/${uidB}`), profile: await doc(`whyb_profiles/${uidB}`), account: await doc(`accounts/${uidB}`) }));
     check('the account sheet says the data is deleted and offers to turn sync back on', /CLOUD SYNC IS OFF/.test(await B.page.textContent('#account-card')) && await B.page.isVisible('#g-resume'));
     await B.page.reload();
-    await B.page.waitForSelector('#boot.done', { timeout: 60000 });
+    await pastStart(B.page);
     const bReload = await waitState(B.page, s => s.user && s.status !== 'local' && s.social !== 'loading' && s.social !== 'signed-out');
     await sleep(4000);
     check('after a reload sync is still off and nothing was uploaded again', bReload?.off && bReload.social === 'off' && bReload.places.includes('c:PE') && (await bGone()), JSON.stringify(bReload && { off: bReload.off, status: bReload.status, social: bReload.social }));
@@ -349,7 +355,7 @@ const board = page => page.$$eval('.board .lb .nm', els => els.map(e => e.textCo
       const page = await context.newPage();
       await page.goto(`http://localhost:${host.address().port}/`);
       const frame = await until(() => page.frames().find(f => f.url().startsWith(BASE)), 20000);
-      await frame.waitForSelector('#boot.done', { timeout: 60000 });
+      await pastStart(frame);
       await frame.click('#account-btn');
       await until(() => frame.$eval('#g-signin', b => !b.disabled), 60000);
       const emb = await frame.evaluate(() => import('/js/cloud.js').then(m => ({ core: m.getCore().embedded, app: m.EMBEDDED, full: m.FULL_SITE })));

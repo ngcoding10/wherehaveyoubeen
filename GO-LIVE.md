@@ -17,6 +17,9 @@ the owner can do (buying the domain, the Google account), each followed by the o
 5. Sign-in uses the shared Firebase project `combination-23e84`. Add the new domain (and `www.` with it) in:
    - Firebase console → Authentication → Settings → **Authorized domains**
    - Google Cloud console → Security → reCAPTCHA → the App Check key → **Domains**
+   - the shared backend, [backend-combination](https://github.com/ngcoding10/backend-combination): add the new address to the
+     `CORS` list in `functions/index.js` and deploy the functions. **Easy to miss:** the list only allows the github.io
+     addresses, so without this every server feature (Delete my data) fails on the new domain.
    Without these, sign-in and saving to the cloud stop working on the new address.
 6. **Data saved only in the browser does not move with the domain.** A logbook is kept per address, so people who never
    signed in will see an empty map on the new domain. Before moving, consider a notice asking visitors to sign in
@@ -24,11 +27,15 @@ the owner can do (buying the domain, the Google account), each followed by the o
 
 ## 2. AdSense
 1. Sign up at <https://adsense.google.com> with your Google account (name, address, payment and tax details).
+   Apply with the site's **own domain**. On `ngcoding10.github.io` every project shares one address, so AdSense would review
+   them all as one site, and `ads.txt` and `robots.txt` are only read at the root of that address, not in this folder.
+   The account holder must be 18 or older (otherwise a parent or guardian signs up).
 2. Run `python3 tools/go_live.py --adsense ca-pub-XXXXXXXXXXXXXXXX` (the ID from AdSense → Account → Settings) and push.
    It writes `ads.txt`, puts the ID in the ads loader and adds the verification tag AdSense looks for on the home page.
 3. In AdSense → Sites, add the domain and request review. Approval usually takes from a few days to a few weeks.
 4. In AdSense → Privacy & messaging, create the **European regulations** consent message (Google's own, free). The
    privacy page already says one is shown to visitors from the EEA, the UK and Switzerland.
+   Create the **US state regulations** message there too: it gives visitors the opt-out link those laws ask for.
 5. After approval, either switch on **Auto ads** for the site (no more steps), or make Display ad units under
    Ads → By ad unit and put them in the ad spaces this site already has:
    `python3 tools/go_live.py --slot default=1234567890` (one unit for every space), or one per space by name: `--slot country-top=… --slot country-bottom=…` (on the country pages).

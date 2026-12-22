@@ -8,7 +8,10 @@ tools/site.json
   base_url       The site's public URL, ending in "/". Change it here when the site moves to its own domain;
                  every canonical / og:url / og:image / twitter:image URL, robots.txt, sitemap.xml and the
                  absolute paths in 404.html are rewritten to match.
-  contact_email  Filled into every <a data-contact-email> link (CONTACT_EMAIL_TBD until it is decided).
+  contact_email  The contact address, filled into every <a data-contact-email> link. Leave it "" until
+                 there is one: the pages then hide everything marked data-email-only and show the
+                 data-email-missing text instead (GitHub issues, the in-app export and delete). Once it
+                 is set, running this script shows the email sentences and hides the fallbacks.
   extra_urls     Optional extra URLs (relative to base_url) to list in the sitemap.
 
 Adding pages (e.g. one page per country): write the .html file anywhere in the repo with a
@@ -17,7 +20,7 @@ listed in sitemap.xml automatically; pages with <meta name="robots" content="noi
 and anything under tests/, tools/, vendor/, node_modules/ or raw/, are left out. Generators can also
 import this file and call build() after writing their pages.
 """
-import json, os, re, subprocess, sys
+import html, json, os, re, subprocess, sys
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -27,6 +30,7 @@ SKIP_DIRS = {'.git', 'tests', 'tools', 'vendor', 'node_modules', 'raw', 'data', 
 CANON_RE = re.compile(r'<link\s+rel="canonical"\s+href="([^"]+)"', re.I)
 NOINDEX_RE = re.compile(r'<meta\s+name="robots"\s+content="[^"]*noindex', re.I)
 EMAIL_RE = re.compile(r'<a data-contact-email href="mailto:[^"]*">[^<]*</a>')
+SHOW_RE = re.compile(r'\b(data-email-(?:only|missing))(?: hidden)?')
 
 
 def load_config():
@@ -66,7 +70,9 @@ def build(check=False):
     cfg = load_config()
     base, old = cfg['base_url'], current_base() or cfg['base_url']
     old_path, new_path = urlparse(old).path, urlparse(base).path
-    email = cfg['contact_email']
+    email = html.escape(cfg.get('contact_email', '').strip())
+    has_email = '@' in email
+    link = f'<a data-contact-email href="mailto:{email}">{email}</a>' if has_email else '<a data-contact-email href="mailto:"></a>'
     changed = []
 
     def write(path, text):
@@ -86,7 +92,9 @@ def build(check=False):
         if os.path.basename(path) == '404.html' and old_path != new_path:
             # 404.html is served at any URL, so it uses absolute paths
             new = re.sub(r'((?:href|src)=")' + re.escape(old_path), r'\1' + new_path, new)
-        new = EMAIL_RE.sub(f'<a data-contact-email href="mailto:{email}">{email}</a>', new)
+        new = EMAIL_RE.sub(lambda m: link, new)
+        # data-email-only shows only when there is an email, data-email-missing only when there isn't
+        new = SHOW_RE.sub(lambda m: m.group(1) + ('' if (m.group(1) == 'data-email-only') == has_email else ' hidden'), new)
         write(path, new)
         m = CANON_RE.search(new)
         if m and not NOINDEX_RE.search(new) and m.group(1).startswith(base):

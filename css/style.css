@@ -47,6 +47,7 @@ canvas { image-rendering: pixelated; }
 #stars::after { background-size: 520px 520px; opacity: .5; animation: twinkle 5s steps(2) infinite; }
 @keyframes twinkle { 50% { opacity: .15; } }
 .maplibregl-canvas { outline: none; }
+.maplibregl-canvas:focus-visible { outline-offset: -3px; }   /* the map fills the screen: draw its keyboard focus ring inside the edge */
 
 /* pixel frame used by cards & buttons: notched corners */
 .pix-frame {
@@ -223,6 +224,7 @@ canvas { image-rendering: pixelated; }
 .tabs { display: flex; border-bottom: 3px solid var(--edge); }
 .tabs button { flex: 1; min-width: 0; border: 0; background: none; white-space: nowrap; }
 .panel-body { flex: 1; overflow-y: auto; padding: 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.panel-body:focus-visible { outline-offset: -3px; }   /* it can be focused so keyboards can scroll it: ring inside the panel */
 
 .p-title { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
 .p-title h2 { font-family: var(--sans); font-size: 24px; line-height: 1.15; font-weight: 700; margin: 0; }
@@ -263,7 +265,7 @@ canvas { image-rendering: pixelated; }
 .field input:focus, .field textarea:focus, .filter-input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* lists with checkboxes */
-.ck-list { display: grid; gap: 2px; }
+.ck-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }   /* one column that never grows past the panel: long names end in … */
 .ck { display: flex; align-items: center; gap: 10px; padding: 7px 8px; cursor: pointer; font-size: 14px; user-select: none; }
 .ck:hover { background: var(--bg-2); }
 .ck .bx { width: 16px; height: 16px; flex: none; box-shadow: inset 0 0 0 2px var(--ink-3); display: grid; place-items: center; }
@@ -525,6 +527,11 @@ canvas { image-rendering: pixelated; }
 .trip-list { flex: 1; align-content: start; min-height: 120px; overflow-y: auto; margin-top: 8px; padding-right: 2px; }
 .trip-list .ck.locked { opacity: .6; cursor: default; }
 .trip-list .ck:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* a checklist row with a map button uses its name as the checkbox: ring the whole row */
+@supports selector(:has(*)) {
+  .ck .nm:focus-visible { outline: none; }
+  .ck:has(> .nm:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+}
 .trip-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding-top: 12px; margin-top: 8px; box-shadow: 0 -2px 0 var(--line); }
 .trip-foot .trip-gap { flex: 1; }
 .trip-foot [hidden] { display: none; }

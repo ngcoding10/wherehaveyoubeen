@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Contact · Where Have You Been?</title>
   <meta name="description" content="How to contact Where Have You Been? with questions, bug reports, data requests or feedback.">
   <meta name="theme-color" content="#0c1f38">
@@ -33,9 +34,10 @@
     <article class="card">
       <h1>Contact</h1>
       <p>Questions, bug reports, a wrong border or city, a wonder we should add, or a privacy request: we'd like to hear from you.</p>
-      <p>Email: <b><a data-contact-email href="mailto:nicorgutierrez08@gmail.com">nicorgutierrez08@gmail.com</a></b></p>
+      <p data-email-only>Email: <b><a data-contact-email href="mailto:nicorgutierrez08@gmail.com">nicorgutierrez08@gmail.com</a></b></p>
+      <p data-email-missing hidden>There’s no contact email yet. Until there is, report bugs and ideas on <a href="https://github.com/ngcoding10/wherehaveyoubeen/issues">GitHub</a>. Posts there are public, so don’t include anything private.</p>
       <h2>Privacy and data requests</h2>
-      <p>To ask for a copy of your data, or to have your account data deleted, email us from the address you sign in with and tell us which request you are making. See the <a href="privacy.html">privacy policy</a> for details.</p>
+      <p>You can handle these yourself in the app. To get a copy of your logbook, open Settings (the sliders button at the top) and choose “⬇ Export logbook”. To delete your account data, open your account and choose “Delete my Where Have You Been data”.<span data-email-only> Or email us from the address you sign in with and tell us which request you are making.</span> See the <a href="privacy.html">privacy policy</a> for details.</p>
       <h2>Bug reports</h2>
       <p>It helps to tell us your device and browser, what you tapped, and what you expected to happen.</p>
     </article>

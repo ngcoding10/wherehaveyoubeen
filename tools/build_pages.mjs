@@ -221,6 +221,7 @@ function shell({ up, title, desc, canonical, body, jsonld, ogImage }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}">
 <link rel="canonical" href="${canonical}">
@@ -339,7 +340,7 @@ function countryPage(id) {
         <p class="cta-note">Opens the free interactive map, zoomed to ${esc(name)}. No sign-up needed.</p>
       </div>
       <div class="hero-stage">
-        <a class="map-card" href="${app}" aria-label="Open ${esc(name)} on the interactive map">${map}<span class="map-tag">Open on the map ›</span></a>
+        <a class="map-card" href="${app}" aria-label="Open on the map, zoomed to ${esc(name)}">${map}<span class="map-tag">Open on the map ›</span></a>
         ${heroArt}
       </div>
     </div>

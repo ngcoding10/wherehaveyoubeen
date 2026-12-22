@@ -13,6 +13,12 @@ let failed = 0, total = 0;
 function check(name, ok, detail = '') { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { try { const v = await fn(); if (v) return v; } catch { } if (Date.now() > end) return null; await sleep(50); } }
+// First-time visitors see the landing view until they press "Open the map"; returning visitors skip it.
+async function openMap(page) {
+  await page.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 });
+  await page.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); });
+  await page.waitForSelector('#boot.done', { state: 'attached', timeout: 60000 });
+}
 
 async function open(browser, viewport) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: viewport.width < 500, isMobile: viewport.width < 500 });
@@ -23,7 +29,7 @@ async function open(browser, viewport) {
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::|WebGL|tile|glyph/i.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await page.goto(BASE + '/');
-  await page.waitForSelector('#boot.done', { timeout: 60000 });
+  await openMap(page);
   await until(() => page.evaluate(async () => (await import('/js/landmarks.js')).sightsLoaded()), 20000);
   return { context, page, errors };
 }
@@ -80,7 +86,7 @@ const select = (page, type, id, cid) => page.evaluate(([t, i, c]) => window.__ap
 
     // two sights in one city: un-ticking one keeps the city
     await page.evaluate(() => { localStorage.removeItem('whyb.logbook.v1'); });
-    await page.reload(); await page.waitForSelector('#boot.done', { timeout: 60000 });
+    await page.reload(); await openMap(page);
     await until(() => page.evaluate(async () => (await import('/js/landmarks.js')).sightsLoaded()), 20000);
 
     // ───── city checklist ─────

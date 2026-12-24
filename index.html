@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
-  <title>Where Have You Been?</title>
-  <meta name="description" content="A free interactive world map logbook. Colour in every country, state and city you've visited, add whole trips at once, and collect 469 pixel-art wonders. Works on any device, with optional Google sign-in.">
+  <title>Where Have You Been? · Free map of the places you’ve visited</title>
+  <meta name="description" content="Free world map to colour in every country, state and city you’ve visited. Add whole trips at once and collect 469 pixel-art wonders. No sign-up needed.">
   <meta name="theme-color" content="#0c1f38">
   <link rel="canonical" href="https://ngcoding10.github.io/wherehaveyoubeen/">
   <meta property="og:type" content="website">
@@ -166,8 +166,8 @@
         <button class="pix-btn small danger" id="clear-btn">Reset</button>
       </div>
       <h3>About &amp; privacy</h3>
-      <p class="row-btns"><button class="pix-btn small ghost" data-landing>How it works &amp; FAQ</button><a class="pix-btn small ghost" href="country/">Country pages</a></p>
-      <p class="muted about">Your logbook is saved in this browser. If you sign in with Google, it's also saved to your own private account, which only you can read. The site is free and supported by ads; see the privacy policy for the cookies and services it uses. Place names you type into Quick add that aren't in the built-in list are looked up on OpenStreetMap's public search service.</p>
+      <p class="row-btns"><button class="pix-btn small ghost" data-landing>How it works &amp; FAQ</button><a class="pix-btn small ghost" href="country/">Country pages</a><a class="pix-btn small ghost" href="guides/">Guides</a></p>
+      <p class="muted about">Your logbook is saved in this browser. If you sign in with Google, it's also saved to your own private account, which only you can read. The site is free<span data-ads-off>, with no ads today</span><span data-ads-on hidden> and supported by ads</span>; see the privacy policy for the cookies and services it uses. Place names you type into Quick add that aren't in the built-in list are looked up on OpenStreetMap's public search service.</p>
       <p class="muted about">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors via <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>. Borders by <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>. Cities by <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). Built with <a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre</a>. Pixel art made for this site.</p>
       <p class="muted about legal-links"><a href="about.html">About</a> · <a href="contact.html">Contact</a> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms</a></p>
     </div>
@@ -202,7 +202,7 @@
   <section class="boot landing" id="boot" aria-labelledby="landing-title">
     <div class="l-bar">
       <span class="l-brand"><canvas id="boot-plane" width="84" height="66" aria-hidden="true"></canvas><img class="l-plane-static" src="assets/sprites/_plane.svg" alt="" width="28" height="22">Free travel map</span>
-      <nav aria-label="Landing"><a href="#how">How it works</a><a href="#faq">FAQ</a><a href="country/">Countries</a></nav>
+      <nav aria-label="Landing"><a href="#how">How it works</a><a href="#faq">FAQ</a><a href="country/">Countries</a><a href="wonders/">Wonders</a><a href="guides/">Guides</a></nav>
     </div>
     <div class="l-hero">
       <div class="l-light" aria-hidden="true"></div>
@@ -220,7 +220,7 @@
           <noscript><p class="l-noscript">The interactive map needs JavaScript. You can still browse every <a href="country/">country page</a>.</p></noscript>
         </div>
         <div class="l-stage">
-          <div class="l-map"><span class="l-map-tag">Example map</span><img src="assets/world-example.svg" alt="Example pixel world map: a few countries coloured in blue as visited, with the wonders you can collect marked in orange" width="960" height="480"></div>
+          <div class="l-map"><span class="l-map-tag">Example map</span><img src="assets/world-example.svg" alt="Example pixel world map: a few countries coloured in blue as visited, with the wonders you can collect marked in orange" width="960" height="432"></div>
           <figure class="l-card">
             <img src="assets/sprites/machu-picchu.svg" alt="Pixel-art sprite of Machu Picchu" width="144" height="144">
             <figcaption><b>Machu Picchu</b><span>Peru · New 7 Wonders</span><span class="l-stamp">✓ Been there</span></figcaption>
@@ -266,8 +266,18 @@
         <p>Every country has its own page with its wonders, regions and neighbours.</p>
         <p class="l-ctry"><a href="country/italy/">Italy</a><a href="country/japan/">Japan</a><a href="country/peru/">Peru</a><a href="country/egypt/">Egypt</a><a href="country/united-states/">United States</a><a href="country/australia/">Australia</a><a href="country/india/">India</a><a href="country/mexico/">Mexico</a><a href="country/">All countries ›</a></p>
       </section>
+      <section aria-labelledby="guides-h">
+        <h2 id="guides-h">Guides</h2>
+        <ul class="l-guides">
+          <li><a href="guides/how-many-countries/">How many countries are there?</a><span>193, 195, 206 or 249: it depends who is counting.</span></li>
+          <li><a href="guides/what-counts-as-visiting/">What counts as visiting a country?</a><span>Airports, train windows and one hour over the border.</span></li>
+          <li><a href="guides/remember-every-place/">How to remember every place you’ve been</a><span>Eight places to look, starting with your photos.</span></li>
+          <li><a href="guides/wonders-close-together/">Where the most wonders are close together</a><span>London and Kyoto have seven each. Here is the rest of the list.</span></li>
+        </ul>
+        <p class="l-ctry"><a href="guides/">All guides</a><a href="wonders/">All 469 wonders</a><a href="country/">All countries</a></p>
+      </section>
       <p class="l-back"><a class="l-cta small" href="#map" data-go>Open the map <span aria-hidden="true">›</span></a></p>
-      <nav class="l-foot" aria-label="About this site"><a href="about.html">About</a><a href="contact.html">Contact</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></nav>
+      <nav class="l-foot" aria-label="About this site"><a href="country/">Countries</a><a href="wonders/">Wonders</a><a href="guides/">Guides</a><a href="about.html">About</a><a href="contact.html">Contact</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></nav>
     </div>
   </section>
 

@@ -12,6 +12,8 @@ tools/site.json
                  there is one: the pages then hide everything marked data-email-only and show the
                  data-email-missing text instead (GitHub issues, the in-app export and delete). Once it
                  is set, running this script shows the email sentences and hides the fallbacks.
+  Ads wording    is not a setting here: text marked data-ads-on shows only when js/analytics.js has an AdSense publisher ID,
+                 and text marked data-ads-off only while it has none. tools/go_live.py --adsense runs this for you.
   extra_urls     Optional extra URLs (relative to base_url) to list in the sitemap.
 
 Adding pages (e.g. one page per country): write the .html file anywhere in the repo with a
@@ -30,7 +32,7 @@ SKIP_DIRS = {'.git', 'tests', 'tools', 'vendor', 'node_modules', 'raw', 'data', 
 CANON_RE = re.compile(r'<link\s+rel="canonical"\s+href="([^"]+)"', re.I)
 NOINDEX_RE = re.compile(r'<meta\s+name="robots"\s+content="[^"]*noindex', re.I)
 EMAIL_RE = re.compile(r'<a data-contact-email href="mailto:[^"]*">[^<]*</a>')
-SHOW_RE = re.compile(r'\b(data-email-(?:only|missing))(?: hidden)?')
+SHOW_RE = re.compile(r'\b(data-(?:email-(?:only|missing)|ads-(?:on|off)))(?: hidden)?')
 
 
 def load_config():
@@ -73,6 +75,9 @@ def build(check=False):
     email = html.escape(cfg.get('contact_email', '').strip())
     has_email = '@' in email
     link = f'<a data-contact-email href="mailto:{email}">{email}</a>' if has_email else '<a data-contact-email href="mailto:"></a>'
+    with open(os.path.join(ROOT, 'js', 'analytics.js')) as f:
+        ads = bool(re.search(r"var ADSENSE_CLIENT = 'ca-pub-\d+'", f.read()))
+    shown = {'data-email-only': has_email, 'data-email-missing': not has_email, 'data-ads-on': ads, 'data-ads-off': not ads}
     changed = []
 
     def write(path, text):
@@ -93,8 +98,8 @@ def build(check=False):
             # 404.html is served at any URL, so it uses absolute paths
             new = re.sub(r'((?:href|src)=")' + re.escape(old_path), r'\1' + new_path, new)
         new = EMAIL_RE.sub(lambda m: link, new)
-        # data-email-only shows only when there is an email, data-email-missing only when there isn't
-        new = SHOW_RE.sub(lambda m: m.group(1) + ('' if (m.group(1) == 'data-email-only') == has_email else ' hidden'), new)
+        # data-email-only shows only when there is an email, data-email-missing only when there isn't; the same for ads
+        new = SHOW_RE.sub(lambda m: m.group(1) + ('' if shown[m.group(1)] else ' hidden'), new)
         write(path, new)
         m = CANON_RE.search(new)
         if m and not NOINDEX_RE.search(new) and m.group(1).startswith(base):

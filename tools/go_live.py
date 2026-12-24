@@ -23,13 +23,14 @@ Every step can be run again: it replaces what an earlier run wrote.
 import argparse
 import os
 import re
+import subprocess
 import sys
 
 # --- per-site settings -------------------------------------------------------------------------------
 SITE_DIR = '.'                      # folder GitHub Pages publishes, relative to the repo root
 ADS_JS = 'js/analytics.js'          # file (inside SITE_DIR) that holds ADSENSE_CLIENT and AD_SLOTS
 ABS_PATH_FILES = ['404.html']       # pages (inside SITE_DIR) with root-relative links like /name/...
-AFTER = None                        # optional: a function run at the end
+AFTER = lambda: subprocess.run([sys.executable, os.path.join(REPO, 'tools', 'site.py')], check=True)  # ads wording, sitemap
 # -------------------------------------------------------------------------------------------------------
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

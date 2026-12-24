@@ -2,6 +2,8 @@
 // Builds the static, indexable pages from data/ and js/landmarks.js:
 //   country/<slug>/index.html   one page per country (about 200)
 //   country/index.html          A–Z hub of every country page
+//   wonders/index.html          the wonders, by kind; wonders/<kind>/ lists every one of that kind
+//   guides/index.html           the guides; guides/<name>/ is written in tools/guides/<name>.html
 //   assets/sprites/<id>.svg     every wonder's pixel sprite as a crisp SVG
 //   assets/world-pixel.svg      pixel world map for the country hub
 //   assets/world-example.svg    the same map with a sample logbook, for the landing view
@@ -10,7 +12,8 @@
 //
 // Usage:  node tools/build_pages.mjs            (from the repo root, no npm install needed)
 // Write-ups live in data/country-text/<ID>.json; a country without one still gets a page built
-// from data alone. Pages are plain HTML + one small stylesheet (css/country.css), no map engine.
+// from data alone. The words on the wonder pages are in tools/wonders/<kind>.html. tools/place-fixes.mjs leaves
+// stray records out of the lists on the pages. Pages are plain HTML + one small stylesheet (css/country.css), no map engine.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { PAGE_IDS, UN195, NAMES, SLUGS, slugify, loadMeta, landNeighbours, haversine } from './country-list.mjs';
 import { LANDMARKS, CATEGORIES } from '../js/landmarks.js';
+import { NOT_TOWNS, NOT_AN_END, REGION_NAMES, BORDER_NOTES } from './place-fixes.mjs';
 import { SPRITES, SWAPS, PALETTE, OUTLINE, normalize, ICONS } from '../js/sprites.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -197,6 +201,68 @@ function citiesOf(id) {
   if (!existsSync(p)) return { states: [], cities: [] };
   return JSON.parse(readFileSync(p, 'utf8'));
 }
+const regionName = s => REGION_NAMES[s] || s;
+/** A country's towns, biggest first, without stray records and with each name once. */
+function townsOf(id, cities) {
+  const skip = NOT_TOWNS[id], seen = new Set();
+  return cities.slice().sort((a, b) => b[4] - a[4]).filter(c => {
+    const k = c[1].toLowerCase();
+    if (skip?.has(c[1]) || seen.has(k)) return false;
+    seen.add(k); return true;
+  });
+}
+const SIGHTS = JSON.parse(readFileSync(join(ROOT, 'data/sights.json'), 'utf8')).map(([id, name, cc, lat, lon, , gid]) => ({ id, name, cc, lat, lon, gid }));
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+/** Two significant figures: the map's borders are simplified, so more would be made up. */
+const roughly = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.round(n / p) * p; };
+const people = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} billion` : n >= 1e7 ? `${Math.round(n / 1e6)} million` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')} million` : nf(roughly(n));
+const km = (a, b) => haversine(a.lat, a.lon, b.lat, b.lon);
+const kmText = d => d < 1 ? 'less than a kilometre' : 'about ' + kmNumber(d);
+const kmNumber = d => d < 10 ? `${d.toFixed(1).replace(/\.0$/, '')} km` : `${nf(d < 100 ? Math.round(d) : Math.round(d / 10) * 10)} km`;
+const THE = new Set(['BS', 'CF', 'CG', 'CD', 'DO', 'KM', 'MH', 'MV', 'NL', 'PH', 'SC', 'SB', 'AE', 'GB', 'US']);
+/** The name as it reads inside a sentence: "the Netherlands", "The Gambia". */
+const inText = id => (THE.has(id) ? 'the ' : '') + nameOf(id);
+const cap1 = s => s[0].toUpperCase() + s.slice(1);
+const poss = s => s + (/s$/.test(s) ? '’' : '’s');
+const BY_AREA = UN195.filter(id => meta.countries[id]).sort((a, b) => meta.countries[b].area - meta.countries[a].area);
+
+/** A few sentences of measurements worked out from the map data. */
+function sizeText(id) {
+  const c = meta.countries[id], me = cap1(inText(id)), out = [];
+  const rank = BY_AREA.indexOf(id) + 1, n = BY_AREA.length;
+  if (id === 'AQ') return '';
+  if (c.area >= 1000) {
+    out.push(`${me} covers roughly ${nf(roughly(c.area))} km² on our map${rank ? `, which makes it the ${rank === 1 ? 'largest' : rank === n ? 'smallest' : rank <= n / 2 ? ordinal(rank) + ' largest' : ordinal(n - rank + 1) + ' smallest'} of the ${n} countries we count` : ''}.`);
+    const near = BY_AREA.filter(o => o !== id).map(o => [Math.abs(Math.log(meta.countries[o].area / c.area)), o]).sort((a, b) => a[0] - b[0])[0];
+    if (near[0] < 0.08) out.push(`That is about the size of ${inText(near[1])}.`);
+  } else if (rank) out.push(`${me} is one of the ${BY_AREA.filter(o => meta.countries[o].area < 1000).length} countries on our map smaller than 1,000 km².`);
+  else out.push(`${me} is smaller than 1,000 km² on our map.`);
+  if (c.pop) out.push(`About ${people(c.pop)} people live there, going by estimates from around 2019.`);
+  const { states, cities } = citiesOf(id);
+  // the ends of a country are where one misplaced village would show, so only towns of some size are used
+  const usable = cities.filter(t => !NOT_TOWNS[id]?.has(t[1]) && !NOT_AN_END[id]?.has(t[1])), big = usable.filter(t => t[4] >= 5000);
+  const towns = (big.length >= 5 ? big : usable).map(t => ({ name: t[1], lat: t[2], lon: t[3], region: regionName(states[t[5]]?.[1]) })).sort((a, b) => b.lat - a.lat);
+  if (towns.length >= 5 && id !== 'SG' && id !== 'MO') {
+    const a = towns[0], b = towns[towns.length - 1], d = km(a, b);
+    const where = t => t.name + (d > 2000 && t.region && t.region !== t.name && t.region !== nameOf(id) ? ` (${t.region})` : ''); // far-flung parts of a country need a hint
+    if (a.name !== b.name && d >= 3) out.push(`${big.length >= 5 ? 'Among towns with at least 5,000 people, the most northerly' : 'The most northerly town you can log'} is ${where(a)} and the most southerly is ${where(b)}, ${d < 100 ? 'only ' : ''}${kmText(d)} apart in a straight line.`);
+  }
+  return out.join(' ');
+}
+/** How far apart a country's wonders are. */
+function wonderDistances(id, wonders) {
+  if (wonders.length === 1) {
+    const w = wonders[0], o = LANDMARKS.filter(l => l !== w).map(l => [km(w, l), l]).sort((a, b) => a[0] - b[0])[0];
+    return `The nearest wonder to ${w.name} is ${o[1].name} in ${inText(o[1].cc)}, ${kmText(o[0])} away in a straight line.`;
+  }
+  const pairs = [];
+  for (let i = 0; i < wonders.length; i++) for (let j = i + 1; j < wonders.length; j++) pairs.push([km(wonders[i], wonders[j]), wonders[i].name, wonders[j].name]);
+  pairs.sort((a, b) => a[0] - b[0]);
+  const a = pairs[0], b = pairs[pairs.length - 1];
+  if (pairs.length === 1) return `${a[1]} and ${a[2]} are ${kmText(a[0])} apart in a straight line.`;
+  return `The two closest together are ${a[1]} and ${a[2]}, ${kmText(a[0])} apart. The two furthest apart are ${b[1]} and ${b[2]}, ${kmText(b[0])} in a straight line.`;
+}
+
 function capitalOf(id) { const c = major.find(m => m[2] === id && m[6] === 1); return c ? c[1] : null; }
 
 function neighboursOf(id) {
@@ -213,9 +279,11 @@ const footerLinks = up => {
   const extra = [['about', 'About'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['contact', 'Contact']]
     .filter(([f]) => existsSync(join(ROOT, f + '.html')) || existsSync(join(ROOT, f, 'index.html')))
     .map(([f, t]) => `<a href="${up}${existsSync(join(ROOT, f + '.html')) ? f + '.html' : f + '/'}">${t}</a>`);
-  return [`<a href="${up}">The map</a>`, `<a href="${up}country/">All countries</a>`, ...extra].join('');
+  return [`<a href="${up}">The map</a>`, `<a href="${up}country/">All countries</a>`, `<a href="${up}wonders/">Wonders</a>`, `<a href="${up}guides/">Guides</a>`, ...extra].join('');
 };
-function shell({ up, title, desc, canonical, body, jsonld, ogImage }) {
+const MENU = [['country/', 'Countries'], ['wonders/', 'Wonders'], ['guides/', 'Guides'], ['about.html', 'About']];
+const menuLinks = (up, here) => MENU.map(([h, t]) => `<a href="${up}${h}"${h === here ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+function shell({ up, title, desc, canonical, body, jsonld, ogImage, here = '' }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -244,7 +312,8 @@ ${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-bar">
   <a class="brand" href="${up}"><img src="${up}assets/sprites/_plane.svg" alt="" width="28" height="22"><span>WHERE HAVE YOU BEEN?</span></a>
-  <nav aria-label="Site"><a href="${up}country/">Countries</a><a class="bar-cta" href="${up}">Open the map</a></nav>
+  <nav aria-label="Site">${menuLinks(up, here)}</nav>
+  <a class="bar-cta" href="${up}">Open the map</a>
 </header>
 ${body}
 <footer class="site-foot">
@@ -258,12 +327,41 @@ ${body}
 }
 
 // ───────────────────────── country page ─────────────────────────
+function wonderCard(w, up, line) {
+  return `
+      <li class="w-card">
+        <a href="${up}?l=${encodeURIComponent(w.id)}">
+          <img src="${up}assets/sprites/${w.id}.svg" alt="" width="72" height="72" loading="lazy">
+          <span class="w-name">${esc(w.name)}</span>
+          <span class="w-cat">${esc(line)}</span>
+          <span class="w-blurb">${esc(w.blurb)}</span>
+        </a>
+      </li>`;
+}
+const readNext = (up, slugs, title = 'Read next') => {
+  const gs = slugs.map(s => GUIDES.find(g => g.slug === s)).filter(Boolean);
+  return gs.length ? `<section class="block" aria-label="${title}">
+      <h2>${title}</h2>
+      <ul class="g-list">${gs.map(g => `<li><a href="${up}guides/${g.slug}/">${esc(g.title)}</a><span>${esc(g.desc)}</span></li>`).join('')}</ul>
+    </section>` : '';
+};
+/** Three guides that fit the country. */
+function guidesFor(id, wonders, land) {
+  const g = [];
+  if (wonders.some(w => w.cat === 'W' || w.cat === 'A')) g.push('seven-wonders');
+  if (land.length === 1 || land.length >= 7) g.push('borders-and-neighbours');
+  if (wonders.length >= 5) g.push('wonders-close-together');
+  const rank = BY_AREA.indexOf(id);
+  if ((rank >= 0 && rank < 8) || meta.countries[id].area < 1000) g.push('half-the-worlds-land');
+  if (!UN195.includes(id)) g.push('how-many-countries');
+  return [...new Set([...g, 'what-counts-as-visiting', 'log-a-whole-trip', 'remember-every-place'])].slice(0, 3);
+}
 function countryPage(id) {
   const c = meta.countries[id], name = nameOf(id), slug = PAGES[id], up = '../../';
   const t = loadText(id);
   const wonders = LANDMARKS.filter(l => l.cc === id).sort((a, b) => a.rank - b.rank);
   const { states, cities } = citiesOf(id);
-  const big = cities.slice().sort((a, b) => b[4] - a[4]).slice(0, 12);
+  const big = townsOf(id, cities).slice(0, 12);
   const cap = capitalOf(id);
   const nb = neighboursOf(id);
   const isAQ = id === 'AQ';
@@ -272,7 +370,9 @@ function countryPage(id) {
   const nCities = c.ncities || 0, nStates = c.nstates || states.length;
   const contLink = isAQ ? '' : `<a href="${up}country/#${slugify(c.cont)}">${esc(c.cont)}</a> <span aria-hidden="true">›</span> `;
 
-  const desc = (t?.tagline ? t.tagline + ' ' : '') + (wonders.length ? `${wonders.length} pixel wonder${wonders.length > 1 ? 's' : ''} to collect` : `Map every region and town`) + ` in ${name} on Where Have You Been?`;
+  // search results cut descriptions at about 160 characters, so the extra line only goes on when it fits
+  const more = wonders.length ? ` ${wonders.length} pixel wonder${wonders.length > 1 ? 's' : ''} to collect.` : ' Regions, towns and sights to log.';
+  const desc = t?.tagline ? t.tagline + (t.tagline.length + more.length <= 158 ? more : '') : `${name} on Where Have You Been?:${more}`;
   const title = `${name}: wonders, regions and places to visit · Where Have You Been?`;
 
   const map = pixelMap(frameFor(id), { highlight: [id], ensure: [id], wonders, label: `Pixel map of ${name}${nb.land.length ? ' and its neighbours' : ''}${wonders.length ? ', with its wonders marked in orange' : ''}` });
@@ -286,7 +386,8 @@ function countryPage(id) {
     cap && ['Capital', esc(cap)],
     nStates ? ['Regions on the map', nf(nStates)] : null,
     nCities ? ['Towns and cities on the map', nf(nCities)] : null,
-    ['Pixel wonders', wonders.length ? nf(wonders.length) : 'none yet'],
+    c.pop && !isAQ && ['People', 'about ' + people(c.pop)],
+    wonders.length ? ['Pixel wonders', nf(wonders.length)] : null,
   ].filter(Boolean);
 
   const paras = t ? [
@@ -294,37 +395,53 @@ function countryPage(id) {
   ].filter(([, , p]) => p) : [];
   const fallback = !t ? `<section class="prose"><h2>About ${esc(name)}</h2><p>${esc(name)} is in ${esc(c.sub || c.cont)}. ${nStates ? `The map splits it into ${nf(nStates)} regions` : 'You can stamp it on the map'}${nCities ? ` and lists ${nf(nCities)} towns and cities, from ${esc(list(big.slice(0, 3).map(b => b[1])))} down to small villages` : ''}.${wonders.length ? ` Its best-known sights in the app are ${esc(list(wonders.slice(0, 4).map(w => w.name)))}.` : ''}</p></section>` : '';
 
-  const wonderCards = wonders.length ? wonders.map(w => `
-      <li class="w-card">
-        <a href="${up}?l=${encodeURIComponent(w.id)}">
-          <img src="${up}assets/sprites/${w.id}.svg" alt="" width="72" height="72" loading="lazy">
-          <span class="w-name">${esc(w.name)}</span>
-          <span class="w-cat">${esc(CATEGORIES[w.cat])}</span>
-          <span class="w-blurb">${esc(w.blurb)}</span>
-        </a>
-      </li>`).join('') : '';
+  const wonderCards = wonders.map(w => wonderCard(w, up, CATEGORIES[w.cat])).join('');
+  const capTown = major.find(m => m[2] === id && m[6] === 1);
+  const from = capTown ? { label: capTown[1], lat: capTown[3], lon: capTown[4] } : { label: 'the middle of the country', lat: c.label?.[1] ?? 0, lon: c.label?.[0] ?? 0 };
+  const nearWonders = wonders.length ? [] : LANDMARKS.map(l => [km(from, l), l]).sort((a, b) => a[0] - b[0]).slice(0, 3);
   const wondersSection = `
   <section class="block" aria-labelledby="h-wonders">
     <h2 id="h-wonders">${wonders.length ? `Wonders to collect in ${esc(name)}` : `Wonders in ${esc(name)}`}</h2>
-    ${wonders.length ? `<p class="lede">Visited one? Open it on the map and tap <b>Been there</b> to add its sprite to your Wonders collection.</p><ul class="w-grid">${wonderCards}</ul>`
-      : `<div class="empty"><img src="${up}assets/sprites/_star.svg" alt="" width="40" height="36"><p>No pixel wonder for ${esc(name)} yet. You can still stamp the country${nStates ? `, colour in its ${nf(nStates)} regions` : ''}${nCities ? ` and pin any of its ${nf(nCities)} towns` : ''}.</p></div>`}
+    ${wonders.length ? `<p class="lede">Visited one? Open it on the map and tap <b>Been there</b> to add its sprite to your Wonders collection.</p><ul class="w-grid">${wonderCards}</ul><p class="after">${esc(wonderDistances(id, wonders))} See every wonder of the world by kind on the <a href="${up}wonders/">wonders pages</a>.</p>`
+      : `<p class="lede">None of the ${LANDMARKS.length} pixel wonders is in ${esc(inText(id))}. ${isAQ ? '' : 'These are the closest ones, measured in a straight line from ' + esc(from.label) + '.'}</p><ul class="w-grid">${nearWonders.map(([d, w]) => wonderCard(w, up, `${nameOf(w.cc)} · ${kmText(d)} away`)).join('')}</ul>`}
   </section>`;
 
   const regionsSection = (states.length || big.length) ? `
   <section class="block cols" aria-labelledby="h-places">
     <h2 id="h-places" class="span">Places you can log in ${esc(name)}</h2>
-    ${big.length ? `<div><h3>Biggest towns and cities</h3><ol class="chips">${big.map(b => `<li>${esc(b[1])}</li>`).join('')}</ol></div>` : ''}
+    ${big.length ? `<div><h3>Big towns and cities</h3><ol class="chips">${big.map(b => `<li>${esc(b[1])}</li>`).join('')}</ol></div>` : ''}
     ${states.length ? `<div><h3>${nf(states.length)} region${states.length > 1 ? 's' : ''}</h3>${states.length > 18
-      ? `<details><summary>Show all ${nf(states.length)} regions</summary><ul class="chips">${states.map(s => s[1]).sort((a, b) => a.localeCompare(b)).map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>`
-      : `<ul class="chips">${states.map(s => s[1]).sort((a, b) => a.localeCompare(b)).map(s => `<li>${esc(s)}</li>`).join('')}</ul>`}</div>` : ''}
+      ? `<details><summary>Show all ${nf(states.length)} regions</summary><ul class="chips">${states.map(s => regionName(s[1])).sort((a, b) => a.localeCompare(b)).map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>`
+      : `<ul class="chips">${states.map(s => regionName(s[1])).sort((a, b) => a.localeCompare(b)).map(s => `<li>${esc(s)}</li>`).join('')}</ul>`}</div>` : ''}
+  </section>` : '';
+
+  // the app's city sights, grouped by the city they belong to
+  const byCity = new Map();
+  for (const s of SIGHTS.filter(s => s.cc === id)) { if (!byCity.has(s.gid)) byCity.set(s.gid, []); byCity.get(s.gid).push(s); }
+  const cityName = Object.fromEntries(cities.map(x => [x[0], x[1]]));
+  const sightCities = [...byCity].filter(([g]) => cityName[g]);
+  const nSights = sightCities.reduce((n, [, l]) => n + l.length, 0);
+  const sightsSection = nSights ? `
+  <section class="block" aria-labelledby="h-sights">
+    <h2 id="h-sights">City sights to tick off</h2>
+    <p class="lede">Log ${sightCities.length === 1 ? esc(cityName[sightCities[0][0]]) : 'one of these cities'} and the map gives you a checklist of its famous sights. There ${nSights === 1 ? 'is 1' : `are ${nf(nSights)}`} for ${esc(inText(id))}.</p>
+    <div class="s-grid">${sightCities.map(([g, l]) => `<div><h3>${esc(cityName[g])}</h3><p>${esc(list(l.map(s => s.name)))}</p></div>`).join('')}</div>
+  </section>` : '';
+
+  const size = sizeText(id);
+  const sizeSection = size ? `
+  <section class="block" aria-labelledby="h-size">
+    <h2 id="h-size">How big is ${esc(inText(id))}?</h2>
+    <p>${esc(size)}</p>
+    <p class="fine">Worked out from the map’s own simplified borders and towns, so the figures are rounded.</p>
   </section>` : '';
 
   const nbCard = n => `<li><a class="nb" href="${up}country/${PAGES[n]}/"><span class="nb-name">${esc(nameOf(n))}</span><span class="nb-sub">${esc(meta.countries[n].cont)}</span></a></li>`;
   const nbSection = `
   <section class="block" aria-labelledby="h-nb">
     <h2 id="h-nb">${nb.land.length ? `Neighbours of ${esc(name)}` : `Near ${esc(name)}`}</h2>
-    ${nb.land.length ? `<p class="lede">${esc(name)} shares a land border with ${nb.land.length === 1 ? 'one country' : nf(nb.land.length) + ' countries'}.</p><ul class="nb-grid">${nb.land.map(nbCard).join('')}</ul>` : ''}
-    ${nb.near.length ? `${nb.land.length ? '<h3>Also nearby</h3>' : `<p class="lede">${esc(name)} has no land border with another country. These are its closest neighbours.</p>`}<ul class="nb-grid">${nb.near.map(nbCard).join('')}</ul>` : ''}
+    ${nb.land.length ? `<p class="lede">On our map, ${esc(inText(id))} shares a land border with ${nb.land.length === 1 ? 'one country' : nf(nb.land.length) + ' countries'}.${BORDER_NOTES[id] ? ' ' + BORDER_NOTES[id] : ''}</p><ul class="nb-grid">${nb.land.map(nbCard).join('')}</ul>` : ''}
+    ${nb.near.length ? `${nb.land.length ? '<h3>Also nearby</h3>' : `<p class="lede">${esc(cap1(inText(id)))} has no land border with another country. These are its closest neighbours.</p>`}<ul class="nb-grid">${nb.near.map(nbCard).join('')}</ul>` : ''}
   </section>`;
 
   const body = `
@@ -354,9 +471,12 @@ function countryPage(id) {
     </article>` : fallback}
     <div class="ad-slot" data-ad-slot="country-top"></div>
     ${wondersSection}
+    ${sightsSection}
+    ${sizeSection}
     ${regionsSection}
     <div class="ad-slot" data-ad-slot="country-bottom"></div>
     ${nbSection}
+    ${readNext(up, guidesFor(id, wonders, nb.land))}
     <section class="block closer">
       <h2>Been to ${esc(name)}?</h2>
       <p>Stamp it, colour in the regions you visited and pin the towns. Your map saves in your browser, and you can sync it with Google sign-in.</p>
@@ -369,7 +489,7 @@ function countryPage(id) {
     { '@type': 'ListItem', position: 1, name: 'Countries', item: SITE + 'country/' },
     { '@type': 'ListItem', position: 2, name, item: canonical },
   ] };
-  return shell({ up, title, desc, canonical, body, jsonld });
+  return shell({ up, title, desc, canonical, body, jsonld, here: 'country/' });
 }
 
 // ───────────────────────── hub page ─────────────────────────
@@ -378,7 +498,7 @@ function hubPage() {
   const up = '../';
   const groups = CONTS.map(cont => [cont, ids.filter(id => meta.countries[id].cont === cont).sort((a, b) => nameOf(a).localeCompare(nameOf(b)))]).filter(([, l]) => l.length);
   const count = id => LANDMARKS.filter(l => l.cc === id).length;
-  const world = `<img class="world" src="${up}assets/world-pixel.svg" alt="Pixel map of the world with every country page's wonders marked in orange" width="960" height="480">`;
+  const world = `<img class="world" src="${up}assets/world-pixel.svg" alt="Pixel map of the world with every country page's wonders marked in orange" width="960" height="432">`;
   const body = `
 <main id="main">
   <section class="hero hero-hub">
@@ -395,6 +515,12 @@ function hubPage() {
     <div class="ground" aria-hidden="true"></div>
   </section>
   <div class="page">
+    <section class="prose">
+      <h2>What’s on a country page</h2>
+      <p>There is a page for each of the 195 countries most lists agree on: the 193 members of the United Nations plus Vatican City and Palestine. Seven more places have a page because people log them as trips of their own: Antarctica, Greenland, Hong Kong, Kosovo, Macao, Puerto Rico and Taiwan. That choice is about travel, not politics. <a href="${up}guides/how-many-countries/">How many countries are there?</a> goes through the different counts.</p>
+      <p>Each page has a short introduction, the regions worth knowing, the wonders and city sights you can tick off, how big the country is, and its neighbours. Wonders are the landmarks with their own pixel sprite: an orange number below shows how many a country has. ${nf(LANDMARKS.length)} of them are spread over ${new Set(LANDMARKS.map(l => l.cc)).size} countries and territories, and you can also browse them <a href="${up}wonders/">by kind</a>.</p>
+      <p>The button at the top of a country page opens the map zoomed to that country, ready to mark it. If you are trying to work out where you have been in the first place, start with <a href="${up}guides/remember-every-place/">how to remember every place you’ve been</a>.</p>
+    </section>
     <div class="ad-slot" data-ad-slot="hub-top"></div>
     ${groups.map(([cont, l]) => `
     <section class="block" id="${slugify(cont)}" aria-labelledby="h-${slugify(cont)}">
@@ -404,8 +530,109 @@ function hubPage() {
   </div>
 </main>`;
   return shell({ up, title: 'All countries: wonders, regions and places to visit · Where Have You Been?',
-    desc: `Browse ${ids.length} countries on Where Have You Been?: pixel-art wonders to collect, regions and towns to colour in, and neighbouring countries.`,
-    canonical: SITE + 'country/', body });
+    desc: `Browse ${ids.length} countries and territories: what to see, pixel-art wonders to collect, regions and towns to colour in, and who borders whom.`,
+    canonical: SITE + 'country/', body, here: 'country/' });
+}
+
+// ───────────────────────── wonders pages ─────────────────────────
+const KINDS = [
+  ['W', 'new-seven-wonders', 'The New 7 Wonders'], ['A', 'ancient-wonders', 'The Seven Wonders of the Ancient World'],
+  ['N', 'natural-wonders', 'Natural wonders'], ['F', 'forests-and-wild-places', 'Forests and wild places'],
+  ['I', 'icons-and-monuments', 'Icons and monuments'], ['S', 'sacred-sites', 'Sacred sites'], ['R', 'ruins-and-history', 'Ruins and history'],
+];
+/** A fragment in tools/: "<!-- key: value -->" lines, then the HTML. {up} becomes the path to the site root. */
+function fragment(file, up) {
+  const raw = readFileSync(join(ROOT, 'tools', file), 'utf8'), f = {};
+  const body = raw.replace(/^<!-- (\w+): (.*?) -->\n/gm, (_, k, v) => { f[k] = v; return ''; });
+  return { ...f, body: body.trim().replaceAll('{up}', up) };
+}
+const heroOf = ({ h1, tagline, crumbs = '', cta = '', art, small = false }) => `
+  <section class="hero hero-hub">
+    <div class="hero-light" aria-hidden="true"></div>
+    <div class="hero-in${art ? '' : ' solo'}">
+      <div class="hero-copy">
+        ${crumbs ? `<nav class="crumbs" aria-label="Breadcrumb">${crumbs}</nav>` : ''}
+        <h1${small ? ' class="small"' : ''}>${esc(h1)}</h1>
+        <p class="tagline">${esc(tagline)}</p>
+        ${cta}
+      </div>
+      ${art ? `<div class="hero-stage wide"><div class="map-card">${art}</div></div>` : ''}
+    </div>
+    <div class="ground" aria-hidden="true"></div>
+  </section>`;
+const crumbLd = (...items) => ({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: items.map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })) });
+function wonderPage([cat, slug, title]) {
+  const up = '../../', f = fragment(`wonders/${slug}.html`, up), ws = LANDMARKS.filter(l => l.cat === cat);
+  const art = `<img class="world" src="${up}assets/wonders-${slug}.svg" alt="Pixel world map with ${esc(title.replace(/^The /, 'the '))} marked in orange" width="960" height="432">`;
+  const groups = ws.length < 10 ? [['', ws]] : CONTS.map(c => [c, ws.filter(w => contOf(w.cc) === c).sort((a, b) => nameOf(a.cc).localeCompare(nameOf(b.cc)) || a.rank - b.rank)]).filter(([, l]) => l.length);
+  const body = `
+<main id="main">${heroOf({ h1: title, tagline: f.tagline, art, small: title.length > 24,
+    crumbs: `<a href="${up}wonders/">Wonders</a> <span aria-hidden="true">›</span> <span aria-current="page">${esc(title)}</span>` })}
+  <div class="page">
+    <article class="prose">${f.body}</article>
+    <div class="ad-slot" data-ad-slot="wonders-top"></div>
+    ${groups.map(([c, l]) => `<section class="block" aria-labelledby="h-${slugify(c || 'all')}">
+      <h2 id="h-${slugify(c || 'all')}">${c ? `${c} <span class="count">${l.length}</span>` : `All ${ws.length}`}</h2>
+      <ul class="w-grid">${l.map(w => wonderCard(w, up, nameOf(w.cc))).join('')}</ul>
+    </section>`).join('\n')}
+    <nav class="block" aria-label="Other wonders"><h2>Other kinds of wonder</h2><p class="jump">${KINDS.filter(k => k[1] !== slug).map(([, s, t]) => `<a href="${up}wonders/${s}/">${esc(t)}</a>`).join('')}</p></nav>
+    ${readNext(up, (f.guides || '').split(' '))}
+  </div>
+</main>`;
+  const canonical = `${SITE}wonders/${slug}/`;
+  return shell({ up, title: `${f.title || title} · Where Have You Been?`, desc: f.desc, canonical, body, here: 'wonders/', jsonld: crumbLd(['Wonders', SITE + 'wonders/'], [title, canonical]) });
+}
+const contOf = cc => cc === 'AQ' ? 'Antarctica' : meta.countries[cc]?.cont;
+function wondersHub() {
+  const up = '../', f = fragment('wonders/index.html', up);
+  const body = `
+<main id="main">${heroOf({ h1: 'Pixel wonders', tagline: f.tagline, art: `<img class="world" src="${up}assets/world-pixel.svg" alt="Pixel map of the world with every wonder marked in orange" width="960" height="432">`,
+    cta: `<a class="cta" href="${up}">Open the map <span aria-hidden="true">›</span></a>` })}
+  <div class="page">
+    <section class="block" aria-labelledby="h-kinds"><h2 id="h-kinds">Browse by kind</h2>
+      <ul class="w-grid">${KINDS.map(([cat, slug, title]) => { const ws = LANDMARKS.filter(l => l.cat === cat); return `
+      <li class="w-card"><a href="${slug}/"><img src="${up}assets/sprites/${ws[0].id}.svg" alt="" width="72" height="72" loading="lazy">
+          <span class="w-name">${esc(title)}</span><span class="w-cat">${ws.length} to collect</span><span class="w-blurb">${esc(list(ws.slice(0, 3).map(w => w.name)))}${ws.length > 3 ? ' and more' : ''}</span></a></li>`; }).join('')}</ul>
+    </section>
+    <article class="prose">${f.body}</article>
+    <div class="ad-slot" data-ad-slot="wonders-hub"></div>
+    ${readNext(up, (f.guides || '').split(' '))}
+  </div>
+</main>`;
+  return shell({ up, title: f.title + ' · Where Have You Been?', desc: f.desc, canonical: SITE + 'wonders/', body, here: 'wonders/' });
+}
+
+// ───────────────────────── guides ─────────────────────────
+const GUIDE_ORDER = ['how-many-countries', 'what-counts-as-visiting', 'remember-every-place', 'log-a-whole-trip', 'seven-wonders', 'wonders-close-together', 'half-the-worlds-land', 'borders-and-neighbours', 'same-name-places'];
+const GUIDES = GUIDE_ORDER.map(slug => ({ slug, ...fragment(`guides/${slug}.html`, '../../') }));
+function guidePage(g, i) {
+  const up = '../../', canonical = `${SITE}guides/${g.slug}/`;
+  const next = [1, 2, 3].map(k => GUIDES[(i + k) % GUIDES.length].slug);
+  const body = `
+<main id="main">${heroOf({ h1: g.title, tagline: g.tagline, small: true, crumbs: `<a href="${up}guides/">Guides</a> <span aria-hidden="true">›</span> <span aria-current="page">${esc(g.short || g.title)}</span>` })}
+  <div class="page narrow">
+    <article class="prose guide">${g.body}
+      <p class="fine">Published ${g.date}. Spotted a mistake? <a href="${up}contact.html">Tell us</a>.</p></article>
+    <div class="ad-slot" data-ad-slot="guide-end"></div>
+    ${readNext(up, next)}
+  </div>
+</main>`;
+  return shell({ up, title: `${g.title} · Where Have You Been?`, desc: g.desc, canonical, body, here: 'guides/', jsonld: [
+    { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.desc, inLanguage: 'en', mainEntityOfPage: canonical, datePublished: g.iso, image: SITE + 'assets/share.png', publisher: { '@type': 'Organization', name: 'Where Have You Been?', url: SITE } },
+    crumbLd(['Guides', SITE + 'guides/'], [g.title, canonical])] });
+}
+function guidesHub() {
+  const up = '../';
+  const body = `
+<main id="main">${heroOf({ h1: 'Guides', tagline: 'Short reads about counting countries, remembering old trips and getting more out of your map.' })}
+  <div class="page narrow">
+    <section class="block" aria-label="All guides"><ul class="g-list">${GUIDES.map(g => `<li><a href="${g.slug}/">${esc(g.title)}</a><span>${esc(g.desc)}</span></li>`).join('')}</ul></section>
+    <section class="prose"><h2>Where the numbers come from</h2>
+      <p>The guides that count or measure things use the same data as the map: country borders from Natural Earth, 226,000 towns and cities from GeoNames, and our own list of ${LANDMARKS.length} wonders. Borders on the map are simplified and town lists are never complete, so figures are rounded, and each guide says where that matters.</p>
+      <p>If you just want to start, <a href="${up}">open the map</a> and tap a country. You don’t need an account. If you are looking for somewhere in particular, try the <a href="${up}country/">country pages</a> or the <a href="${up}wonders/">wonders by kind</a>.</p></section>
+  </div>
+</main>`;
+  return shell({ up, title: 'Travel map guides: counting countries, old trips and wonders · Where Have You Been?', desc: 'Guides from Where Have You Been?: how many countries there are, what counts as a visit, how to remember old trips, and where the wonders are.', canonical: SITE + 'guides/', body, here: 'guides/' });
 }
 
 // ───────────────────────── sitemap ─────────────────────────
@@ -444,12 +671,20 @@ function main() {
     writeFileSync(join(cd, PAGES[id], 'index.html'), countryPage(id));
   }
   writeFileSync(join(cd, 'index.html'), hubPage());
+  const page = (dir, html) => { mkdirSync(join(ROOT, dir), { recursive: true }); writeFileSync(join(ROOT, dir, 'index.html'), html); };
+  page('wonders', wondersHub());
+  for (const k of KINDS) {
+    writeFileSync(join(ROOT, `assets/wonders-${k[1]}.svg`), pixelMap([-180, -60, 180, 84], { W: 160, H: 72, wonders: LANDMARKS.filter(l => l.cat === k[0]), dot: k[0] === 'W' || k[0] === 'A' ? 2 : 1, label: 'Pixel world map' }).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
+    page('wonders/' + k[1], wonderPage(k));
+  }
+  page('guides', guidesHub());
+  GUIDES.forEach((g, i) => page('guides/' + g.slug, guidePage(g, i)));
   if (existsSync(join(ROOT, 'tools/site.py'))) {
     // tools/site.py owns sitemap.xml: it lists every page with a canonical link, these included
     const r = spawnSync('python3', [join(ROOT, 'tools/site.py')], { cwd: ROOT, stdio: 'inherit' });
     if (r.status !== 0) writeSitemap([SITE + 'country/', ...ids.map(id => `${SITE}country/${PAGES[id]}/`)]);
   } else writeSitemap([SITE + 'country/', ...ids.map(id => `${SITE}country/${PAGES[id]}/`)]);
-  console.log(`built ${ids.length} country pages (${withText} with write-ups), hub, ${LANDMARKS.length} sprites, sitemap`);
+  console.log(`built ${ids.length} country pages (${withText} with write-ups), hub, ${KINDS.length} wonder pages, ${GUIDES.length} guides, ${LANDMARKS.length} sprites, sitemap`);
   if (withText < ids.length) console.log('missing write-ups:', ids.filter(id => !loadText(id)).join(' '));
 }
 function starfield() {

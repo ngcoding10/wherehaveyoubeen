@@ -492,16 +492,22 @@ canvas { image-rendering: pixelated; }
 .l-ctry { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px !important; }
 .l-ctry a { background: #142a4a; color: #e9f0fb; text-decoration: none; padding: 6px 12px; font-weight: 600; box-shadow: 3px 3px 0 #000; }
 .l-ctry a:hover { background: #1c375e; color: #ffd447; }
+.l-guides { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.l-guides li { display: grid; }
+.l-guides a { font-weight: 700; padding: 4px 0; }
+.l-guides span { color: #c4d2e6; }
 .l-back { text-align: center; }
 .l-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; margin-top: 34px; font-weight: 600; }
 @media (max-width: 860px) {
   .l-in { grid-template-columns: 1fr; gap: 18px; padding-top: 6px; }
   .l-copy { padding-bottom: 0; }
-  .l-bar nav a:not([href="country/"]) { display: none; }
+  .l-bar nav a[href^="#"] { display: none; }
+  .l-bar nav a { padding: 8px 0; }
   .l-feats { grid-template-columns: 1fr; }
   .l-card figcaption { font-size: 13px; padding: 8px 10px; }
   .l-light { display: none; }
 }
+@media (max-width: 520px) { .l-bar { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; } .l-bar nav { gap: 24px; } }
 @media (max-width: 420px) { .l-cta { font-size: 12px; padding: 16px 18px; } .l-card figcaption span:not(.l-stamp) { display: none; } }
 
 /* keyboard focus */

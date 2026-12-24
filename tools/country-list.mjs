@@ -15,8 +15,13 @@ export const NAMES = {
   SS: 'South Sudan', ST: 'São Tomé and Príncipe', SZ: 'Eswatini', VC: 'Saint Vincent and the Grenadines',
   US: 'United States', VA: 'Vatican City', CI: 'Côte d’Ivoire', CZ: 'Czechia', FM: 'Micronesia',
   TL: 'Timor-Leste', CV: 'Cabo Verde', MK: 'North Macedonia', LC: 'Saint Lucia', TR: 'Türkiye',
+  RU: 'Russia', KP: 'North Korea', KR: 'South Korea', LA: 'Laos', BN: 'Brunei',
 };
-export const SLUGS = { TR: 'turkey', CI: 'cote-d-ivoire', US: 'united-states' };
+// Page addresses. Once published, an address stays as it is even when the name above changes.
+export const SLUGS = {
+  TR: 'turkey', CI: 'cote-d-ivoire', US: 'united-states', RU: 'russian-federation', KP: 'dem-rep-korea',
+  KR: 'republic-of-korea', LA: 'lao-pdr', BN: 'brunei-darussalam',
+};
 
 export function slugify(s) {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’'.]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

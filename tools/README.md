@@ -60,7 +60,7 @@ country checklists and the City sights list ticks it without leaving the screen,
 button opens it on the map, a run of taps shares one toast with an undo, and 20 taps in a row save in well under a
 second. Serve this folder on port 8000 and run `node tools/e2e-quicktick.js` (`SHOTS=dir` saves two screenshots).
 
-# Country pages
+# Country, wonder and guide pages
 
 `build_pages.mjs` makes the static, indexable pages. No npm install is needed, only Node 18 or later:
 
@@ -76,9 +76,21 @@ It reads `data/meta.json`, `data/countries.geojson`, `data/cities/*.json`, `js/l
   biggest towns and neighbours. Links of the form `../../?c=PE` and `?l=<wonder id>` open the app focused on that place
   (`js/landing.js` handles them).
 - `country/index.html`: the A–Z hub.
+- `wonders/`: a hub and one page for each of the seven kinds of wonder. The introductions are in `tools/wonders/<name>.html`.
+- `guides/`: the articles, written in `tools/guides/<name>.html`. The first lines (`<!-- title: … -->` and so on) hold the title,
+  description and date. To add a guide, copy one of the files, then put its name in `GUIDE_ORDER` in `build_pages.mjs`.
 - `assets/sprites/*.svg`: every wonder sprite as a crisp SVG. `assets/world-pixel.svg`, `assets/world-example.svg` and
   `assets/starfield.svg` are also written here.
-- `sitemap.xml`: keeps every URL outside `/country/` and lists all the country pages.
+- `sitemap.xml`: every page that search engines should list.
 
-The country list lives in `country-list.mjs`. To change a write-up, edit its JSON file (`tagline`, `overview`, `regions`, `sights`,
+The country list lives in `country-list.mjs`, and corrections to odd names in the map data in `place-fixes.mjs`. The address of a page
+never changes, even when its name does (North Korea is still at `country/dem-rep-korea/`). To change a write-up, edit its JSON file (`tagline`, `overview`, `regions`, `sights`,
 `highlights`) and rebuild. Ad positions are the empty `<div class="ad-slot">` elements; they stay hidden until an ad is put inside them.
+
+Text marked `data-ads-on` or `data-ads-off` follows the ads setting in `js/analytics.js`; `site.py` switches it, and `go_live.py` runs that for you.
+
+After a build, check every page for broken links, missing or repeated titles and descriptions, thin pages and sitemap gaps:
+
+```bash
+python3 tools/check_site.py
+```

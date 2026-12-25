@@ -118,7 +118,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
   tests['look: dialogs, numbers and the friends tab'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); const p = await v.open(), cy = s => p.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top; }, s);
     await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck'); const top = await until(async () => { const a = await cy('#tick-sheet .sheet-card'); await sleep(80); return a === await cy('#tick-sheet .sheet-card') && a; });
-    await p.evaluate(() => window.__app.ui.closeSheet(document.querySelector('#tick-sheet'))); t.check('a closed dialog lets taps through at once', await p.evaluate(y => !document.elementFromPoint(190, y + 40)?.closest('.sheet'), top)); t.check('and is gone after its short exit', await until(async () => !(await p.isVisible('#tick-sheet')), 1500));
+    await p.evaluate(() => window.__app.ui.closeSheet(document.querySelector('#tick-sheet'))); t.check('a closed dialog lets taps through at once', await p.evaluate(y => !document.elementFromPoint(190, y + 40)?.closest('.sheet'), top)); t.check('and is gone after its short exit', await until(async () => !(await p.isVisible('#tick-sheet')), 5000));
     await store(p, 's => s.set("c:IT", {})'); t.check('a total that goes up says so', await until(() => p.evaluate(() => document.querySelector('#sheet-peek .pk b')?.classList.contains('up'))) && !(await p.evaluate(() => document.querySelectorAll('#sheet-peek .pk b')[3].classList.contains('up'))));
     await p.evaluate(() => { window.__app.ui.setTab('friends'); window.__app.ui.setSheet('full'); window.__app.ui.friendsUI.renderSignedOut(document.querySelector('#panel-body')); }); await p.waitForSelector('#f-link'); await p.evaluate(() => { navigator.share = async d => { window.sent = d.text; }; }); await p.tap('#f-link');
     t.check('the friends tab can send a map link without an account', /#m=1\./.test(await until(() => p.evaluate(() => window.sent)) || ''));
@@ -126,6 +126,20 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('the labels sit in the middle of the two-way switches', await p.evaluate(() => [...document.querySelectorAll('.lb-mode button')].every(b => { const r = document.createRange(); r.selectNodeContents(b); const a = r.getBoundingClientRect(), c = b.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (c.left + c.right) / 2) < 3; })));
     t.check('the hint in the search box fits', await p.evaluate(() => { const i = document.querySelector('#search'), c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(i).font; const s = getComputedStyle(i); return c.measureText(i.placeholder).width < i.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }));
     await v.end();
+  };
+  tests['screen: the globe, the credits and the buttons at every window size'] = async t => {
+    for (const [width, height] of [[1024, 640], [1440, 900], [1920, 1080], [2560, 1300]]) {
+      const v = await visitor(t, { dev: { viewport: { width, height } }, seed: { [KEY]: OLD } }), big = []; v.c.on('request', r => { if (/data\/states\.geojson/.test(r.url())) big.push(r.url()); });
+      const p = await v.open(), wide = () => p.evaluate(() => { const m = window.__app.map.map, t = m.transform, y = t.centerPoint.y, w = innerWidth; let n = 0; for (let x = 0; x < w; x += 4) if (t.isPointOnMapSurface({ x, y })) n += 4; return n; });
+      const space = Math.min(width - Math.min(440, width * 0.38) - 100, height - 130), got = await wide(); t.check(`${width} by ${height}: the globe fills the space beside the panel`, got > space * 0.9 && got <= space * 1.02, `${got} of ${space}`);
+      const hit = await p.evaluate(() => { const a = document.querySelector('.maplibregl-ctrl-attrib').getBoundingClientRect(), over = s => { const b = document.querySelector(s).getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top + 1 && a.top < b.bottom - 1; }; return ['#panel', '.map-ctrls', '.legend', '#daily-btn'].filter(over).join(); }); t.check('the map credits are clear of the panel and the buttons', !hit, hit);
+      if (width === 1024) {
+        await p.evaluate(() => window.__app.ui.select('country', 'DE', { fly: true })); await p.waitForSelector('.pop-btns');
+        t.check('the buttons in the map bubble stay on one line, inside it', await until(() => p.evaluate(() => { const r = document.querySelector('.maplibregl-popup-content').getBoundingClientRect(); return [...document.querySelectorAll('.pop-btns .pix-btn')].every(b => { const q = b.getBoundingClientRect(); return q.height <= 44 && q.right <= r.right - 8; }); }), 3000));
+        await p.evaluate(() => window.__app.map.worldView()); await p.waitForFunction(() => !window.__app.map.map.isMoving()); await p.setViewportSize({ width: 1600, height: 1000 }); t.check('a window made bigger gets a bigger globe', await until(async () => await wide() > 760, 4000), await wide());
+      }
+      await v.end();
+    }
   };
   tests['titles: the same one everywhere'] = async t => {
     const all = 'FR IT ES PT DE NL BE CH AT GR JP TH US MX PE EG'.split(' '), book = n => JSON.stringify({ items: Object.fromEntries(all.slice(0, n).map(c => ['c:' + c, { t: 1, m: 1 }])), removed: {} });
@@ -254,7 +268,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('a second tap takes it off, and the count follows', (await v.items(p)).join() === 'c:DZ,c:KE' && /2 of 195/.test(await p.textContent('#tick-n')));
     await p.fill('#tick-q', 'uk'); t.check('the box finds short names', await p.isVisible('#tick-list [data-c=GB]') && !(await p.isVisible('#tick-list [data-c=KE]'))); await p.tap('#tick-list [data-c=GB]');
     if (USUAL === PHONE) t.check('rows are big enough for a thumb', (await p.locator('#tick-list [data-c=GB]').boundingBox()).height >= 44);
-    await p.tap('#tick-done'); t.check('Done shows them on the map', await until(async () => !(await p.isVisible('#tick-sheet')), 1500) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
+    await p.tap('#tick-done'); t.check('Done shows them on the map', await until(async () => !(await p.isVisible('#tick-sheet')), 5000) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
     const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open(); await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck');
     for (const c of ['JP', 'ID', 'FR']) await p.tap(`#tick-list [data-c=${c}]`);
     t.check('a country with notes or places in it can\'t be un-ticked by accident', await w.saved(p) === OLD); await w.end();

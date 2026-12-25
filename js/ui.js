@@ -645,10 +645,10 @@ export class UI {
       const st = store.visitedStates().filter(s => stateMeta(s)?.cid === info.cid).length;
       const ci = visitedCities.filter(([, c]) => c.c === info.cid).length;
       const lms = LANDMARKS.filter(l => l.cc === info.cid), sights = countryLandmarks(info.cid).filter(l => l.sight);
-      kv.innerHTML = `<span><b>${st}</b>/${m.nstates} regions</span><span><b>${ci}</b> cities</span>${lms.length ? `<span><b>${lms.filter(l => store.has('l:' + l.id)).length}</b>/${lms.length} wonders</span>` : ''}${sights.length ? `<span><b>${sights.filter(l => store.has('l:' + l.id)).length}</b>/${sights.length} city sights</span>` : ''}<span>${esc(m.cont)}</span>${m.pop ? `<span>pop. ${fmtPop(m.pop)}</span>` : ''}`;
+      kv.innerHTML = `<span><b>${st}</b>/${m.nstates} regions</span><span><b>${ci}</b> ${ci === 1 ? 'city' : 'cities'}</span>${lms.length ? `<span><b>${lms.filter(l => store.has('l:' + l.id)).length}</b>/${lms.length} wonders</span>` : ''}${sights.length ? `<span><b>${sights.filter(l => store.has('l:' + l.id)).length}</b>/${sights.length} city sights</span>` : ''}<span>${esc(m.cont)}</span>${m.pop ? `<span>pop. ${fmtPop(m.pop)}</span>` : ''}`;
     } else if (type === 'state') {
       const ci = visitedCities.filter(([, c]) => c.s === this.sel.id).length;
-      kv.innerHTML = `<span><b>${ci}</b> cities logged</span>${info.meta.iso ? `<span>${esc(info.meta.iso)}</span>` : ''}`;
+      kv.innerHTML = `<span><b>${ci}</b> ${ci === 1 ? 'city' : 'cities'} logged</span>${info.meta.iso ? `<span>${esc(info.meta.iso)}</span>` : ''}`;
     } else if (type === 'city') {
       const c = info.city;
       kv.innerHTML = `${c.p ? `<span>pop. <b>${fmtPop(c.p)}</b></span>` : ''}${c.cap ? '<span>★ capital</span>' : ''}<span>${c.lat.toFixed(2)}°, ${c.lon.toFixed(2)}°</span>${store.home ? `<span>${Math.round(haversine(store.home.lat, store.home.lon, c.lat, c.lon)).toLocaleString()} km from home</span>` : ''}`;
@@ -821,8 +821,8 @@ export class UI {
     body.innerHTML = `
       <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? `Welcome back, ${esc(rankOf(this.computeStats().un)[1].toLowerCase())}` : 'Start your logbook'}</h2></div>
       <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
-      <div class="row-btns"><button class="pix-btn small primary" id="w-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="w-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button><button class="pix-btn small" id="w-locate">${ICON.locate}Check in where I am</button><button class="pix-btn small ghost" id="w-search">${ICON.search}Search</button></div>
-      ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
+      <div class="row-btns"><button class="pix-btn small primary" id="w-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="w-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button><button class="pix-btn small" id="w-locate">${ICON.locate}Check in where I am</button>${n ? '<button class="pix-btn small" id="w-share">Share my map</button>' : ''}<button class="pix-btn small ghost" id="w-search">${ICON.search}Search</button></div>
+      
       ${past ? `<div class="p-sec" id="w-past"><h3>YOUR ${past}</h3><p class="muted">${year ? `${countWords(year)} Here it is as a picture to share.` : `Give the places you went this year a month, and get a picture of your ${past} to share.`.replace('this year', past === new Date().getFullYear() ? 'this year' : 'last year')}</p>
         <div class="row-btns">${year ? `<button class="pix-btn small primary" id="w-year">See my ${past}</button>` : ''}<button class="pix-btn small ${year ? 'ghost' : ''}" id="w-dates">Add months</button></div></div>` : ''}
       <div class="p-sec"><h3>DAILY WONDER${daily.streak ? ` <span>${daily.streak} day streak</span>` : ''}</h3>
@@ -899,7 +899,7 @@ export class UI {
     const nameOf = cid => country(cid)?.name || cid;   // an id from a newer or damaged backup may not be on our map
     const byCont = {};
     for (const cid of cs) { const c = country(cid); (byCont[c?.cont || 'Other'] ||= []).push(cid); }
-    const cities = store.cities(), states = store.visitedStates(), lms = store.landmarks();
+    const cities = store.cities(), states = store.visitedStates(), lms = store.landmarks(), { first } = years();
     let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…" aria-label="Filter your logbook"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap"><span class="gl" aria-hidden="true">＋</span>Quick add</button></div>`;
     html += backupHint();
     for (const cont of [...CONTINENTS, 'Seven seas (open ocean)', 'Other']) {
@@ -911,7 +911,7 @@ export class UI {
         const st = states.filter(s => stateMeta(s)?.cid === cid);
         const ci = cities.filter(([, v]) => v.c === cid);
         const lm = lms.filter(l => store.landmarkPlace(l).c === cid);
-        const d = store.get('c:' + cid)?.d;
+        const d = first.get(cid);
         html += `<div class="lb-country" data-name="${esc(fold(name + ' ' + st.map(s => stateMeta(s)?.name).join(' ') + ' ' + ci.map(([, v]) => v.n).join(' ')))}">
           <div class="lb-row" data-cid="${cid}">${flagHTML(cid)}<span class="nm">${esc(name)}</span><span class="cnt">${[st.length && st.length + ' reg', ci.length && ci.length + (ci.length === 1 ? ' city' : ' cities'), lm.length && lm.length + '★', d && fmtMonth(d)].filter(Boolean).join(' · ')}</span><span class="chev">›</span></div>
           <div class="lb-inner">
@@ -1222,13 +1222,13 @@ export class UI {
     const c = h.city;
     const where = c ? `${esc(c.n)}${c.sid ? ', ' + esc(stateMeta(c.sid)?.name) : ''}` : 'Somewhere wonderful';
     const html = `<div class="pop-h">${h.cid ? flagHTML(h.cid) : ''}<div><b>You’re in ${where}</b><small>${esc(country(h.cid)?.name || 'Unknown waters')}${c ? ` · ${c.d.toFixed(1)} km from centre` : ''}</small></div></div>
-      <div class="pop-btns">${c ? `<button class="pix-btn primary" data-act="checkin">${store.has('ci:' + c.id) ? '✓ CHECKED IN' : '✓ CHECK IN'}</button>` : ''}<button class="pix-btn ghost" data-act="home">${ICON.home}SET HOME</button></div>`;
+      <div class="pop-btns">${c ? `<button class="pix-btn primary" data-act="checkin"><span class="gl" aria-hidden="true">✓</span>${store.has('ci:' + c.id) ? 'CHECKED IN' : 'CHECK IN'}</button>` : ''}<button class="pix-btn ghost" data-act="home">${ICON.home}SET HOME</button></div>`;
     this.map.showPopup([h.lon, h.lat], html, el => {
       const ci = $('[data-act=checkin]', el);
       if (ci) ci.onclick = async () => {
         const info = await this.describe('city', c.id, { cid: h.cid });
         if (!store.has(info.key)) this.toggle({ ...info, data: { ...info.data, d: thisMonth() } });   // they are there right now
-        ci.textContent = '✓ CHECKED IN';
+        ci.lastChild.textContent = 'CHECKED IN';
       };
       $('[data-act=home]', el).onclick = () => {
         store.setHome({ lon: +h.lon.toFixed(4), lat: +h.lat.toFixed(4), label: c ? `${c.n}, ${country(h.cid)?.name}` : 'Home', cid: h.cid || '' });

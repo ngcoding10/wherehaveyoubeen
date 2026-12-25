@@ -60,7 +60,7 @@ export class WorldMap extends EventTarget {
         // the normal 300 ms fade is switched back on once the map is first idle, see _build()
         transition: { duration: 0, delay: 0 },
       },
-      center: startCenter(proj), zoom: worldZoom(proj, this.container), minZoom: 0, maxZoom: 17,
+      center: startCenter(proj), zoom: worldZoom(proj, this.container, startCenter(proj)[1]), minZoom: 0, maxZoom: 17,
       attributionControl: false, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
       localIdeographFontFamily: "'Noto Sans', sans-serif",
     });
@@ -68,7 +68,15 @@ export class WorldMap extends EventTarget {
     this.map.addControl(new maplibregl.AttributionControl({ compact: true,
       customAttribution: 'Borders © <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> · Cities © <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0)' }), 'bottom-left');
     this._applyPadding();
-    window.addEventListener('resize', () => { this._applyPadding(); if (store.settings.projection === 'mercator') this.applyProjection(); });
+    const size = () => ({ clientWidth: this.container.clientWidth, clientHeight: this.container.clientHeight });
+    let was = size();
+    window.addEventListener('resize', () => {
+      this._applyPadding();
+      if (store.settings.projection === 'mercator') return this.applyProjection();
+      // the window got bigger or smaller while the whole globe was in view: keep it filling the space
+      const now = size(), lat = this.map.getCenter().lat, whole = Math.abs(this.map.getZoom() - worldZoom('globe', was, lat)) < 0.05; was = now;
+      if (whole && now.clientWidth > 820 && !this._flight) this.map.setZoom(worldZoom('globe', now, lat));
+    });
     return new Promise(res => this.map.on('load', () => { this._build(); res(this); }));
   }
   /** Keep the map centred in the area not covered by the side panel. */
@@ -252,9 +260,11 @@ export class WorldMap extends EventTarget {
 
     m.moveLayer('country-labels'); // country names win label placement over sprites
     for (const l of m.getStyle().layers) if (l.filter && matchesNothing(l.filter)) this._filter(l.id, l.filter); else if (l.source === 'states-hd') this._syncVisibility(l.id);
-    m.on('zoom', () => { if (m.getZoom() >= 1.8) { this.ensureBorders(); this.ensureStates(); } });
+    // the big border files wait until someone zooms in past the whole globe, which on a big screen already starts closer
+    const near = () => { if (m.getZoom() >= Math.max(1.8, this._worldZoom(m.getCenter().lat) + 0.15)) { this.ensureBorders(); this.ensureStates(); } };
+    m.on('zoom', near);
     m.once('idle', () => { if (m.style?.stylesheet) m.style.stylesheet.transition = { duration: 300, delay: 0 }; });
-    if (m.getZoom() >= 1.8) { this.ensureBorders(); this.ensureStates(); }
+    near();
     this.applyLandmarkVisibility();
     this.applyTheme();
     this.refreshVisited();
@@ -581,10 +591,10 @@ export class WorldMap extends EventTarget {
     let gap = lons[0] + 360 - lons.at(-1), west = lons[0], east = lons.at(-1);
     for (let i = 1; i < lons.length; i++) if (lons[i] - lons[i - 1] > gap) { gap = lons[i] - lons[i - 1]; west = lons[i]; east = lons[i - 1] + 360; }
     const s = Math.min(...lats), n = Math.max(...lats);
-    if (east - west > 100 || n - s > 100) return this._fly({ center: [((west + east) / 2 + 540) % 360 - 180, Math.max(-50, Math.min(50, (s + n) / 2))], zoom: this._worldZoom() });
+    const mid = Math.max(-50, Math.min(50, (s + n) / 2));
+    if (east - west > 100 || n - s > 100) return this._fly({ center: [((west + east) / 2 + 540) % 360 - 180, mid], zoom: this._worldZoom(mid) });
     this.fitBBox([west, s, east, n], { maxZoom: 5.5, ...opts });
   }
-  /** Back out to the whole world, facing the person's own side of it. */
   /** One slow turn of the globe, so places round the back are seen too. Any touch stops it. */
   turn(points) {
     const m = this.map, { lng, lat } = m.getCenter(), r = Math.PI / 180;
@@ -596,20 +606,21 @@ export class WorldMap extends EventTarget {
     const go = () => { if (step >= 4 || this._flight !== flight) return stop(); step++; m.easeTo({ center: [lng - step * 90, lat], duration: 4500, easing: t => t }); m.once('moveend', go); };
     go();
   }
+  /** Back out to the whole world, facing the person's own side of it. */
   worldView() {
-    const proj = store.settings.projection;
-    this._fly({ center: startCenter(proj), zoom: this._worldZoom(), speed: 1.6 });
+    const center = startCenter(store.settings.projection);
+    this._fly({ center, zoom: this._worldZoom(center[1]), speed: 1.6 });
   }
   /** The zoom that shows the whole world, smaller on a phone when a card takes up the lower half. */
-  _worldZoom() {
-    const proj = store.settings.projection, z = worldZoom(proj, this.container), p = this.panelPad;
+  _worldZoom(lat = 0) {
+    const proj = store.settings.projection, z = worldZoom(proj, this.container, lat), p = this.panelPad;
     if (proj !== 'globe' || !p || this.container.clientWidth > 820) return z;
     return Math.max(0, Math.min(z, z + Math.log2(Math.max(80, this.container.clientHeight - p.top - p.bottom) / 310)));
   }
 
   showPopup(lngLat, html, onOpen) {
     if (this.popup) this.popup.remove();
-    this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: '300px', offset: { top: [0, 12], bottom: [0, -22], left: [16, -6], right: [-16, -6], 'top-left': [10, 10], 'top-right': [-10, 10], 'bottom-left': [10, -16], 'bottom-right': [-10, -16], center: [0, 0] }, className: 'pix-popup', focusAfterOpen: false })
+    this.popup = new maplibregl.Popup({ closeButton: true, maxWidth: '330px', offset: { top: [0, 12], bottom: [0, -22], left: [16, -6], right: [-16, -6], 'top-left': [10, 10], 'top-right': [-10, 10], 'bottom-left': [10, -16], 'bottom-right': [-10, -16], center: [0, 0] }, className: 'pix-popup', focusAfterOpen: false })
       .setLngLat(lngLat).setHTML(html).addTo(this.map);
     onOpen?.(this.popup.getElement());
     return this.popup;
@@ -632,10 +643,15 @@ export class WorldMap extends EventTarget {
 }
 
 // ---------- helpers ----------
-export function worldZoom(proj, el) {
-  const w = el.clientWidth;
-  if (proj === 'globe') return w <= 480 ? 0.95 : w <= 820 ? 1.2 : w < 1200 ? 1.35 : 1.75;
-  return Math.max(0, Math.log2((w - (w > 820 ? Math.min(440, w * 0.38) + 20 : 0)) / 512) - 0.05);
+export function worldZoom(proj, el, lat = 0) {
+  const w = el.clientWidth, h = el.clientHeight, side = w > 820 ? Math.min(440, w * 0.38) + 20 : 0;
+  if (proj !== 'globe') return Math.max(0, Math.log2((w - side) / 512) - 0.05);
+  if (w <= 820) return w <= 480 ? 0.95 : 1.2;
+  // Beside the panel the globe fills the space there is. It used to be one size for every screen: small on a big monitor.
+  // r is the radius it should have on screen, d how far off the map's camera is; a ball looks smaller than it is, so it
+  // has to be a little bigger (R), and the map draws it bigger still away from the equator.
+  const r = Math.max(120, Math.min(w - side - 80, h - 130) * 0.48), d = h * 1.5, R = (r * r + r * Math.hypot(r, d)) / d;
+  return Math.max(0.6, Math.min(2.95, Math.log2(R * Math.cos(lat * Math.PI / 180) * 2 * Math.PI / 512)));   // from 3 the wonders show
 }
 /** Where the globe faces when it opens: their home, else the middle of the places they've been, else roughly where they
  *  are, going by the clock's time zone. It used to open on Africa for everyone, with their own places round the back. */

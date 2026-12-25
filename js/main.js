@@ -1,4 +1,4 @@
-import { loadCore, dataURL } from './data.js';
+import { loadCore, loadDetail, loadMajor, dataURL } from './data.js';
 import { WorldMap } from './map.js';
 import { UI } from './ui.js';
 import { bootCloud } from './cloud.js';
@@ -18,10 +18,6 @@ const mapCSS = () => new Promise(res => {
   setTimeout(res, 4000);
 });
 const step = (pct, text) => { bar.style.width = pct + '%'; if (text) msg.textContent = text; };
-
-// The map's worker reads the country shapes itself, but only once the map is up. Asking for them now means they are already
-// in the browser's cache by then (the globe used to sit empty for a second after "Ready").
-fetch(dataURL('countries.geojson'), { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => {});
 
 (async () => {
   const bp = document.getElementById('boot-plane');
@@ -43,7 +39,11 @@ fetch(dataURL('countries.geojson'), { priority: 'low' }).then(r => r.arrayBuffer
     window.__app = { map, ui };
     bootCloud();
     loadSprites().catch(() => {});
-    // city sights (~250 KB) arrive after the map is on screen
+    // what the first picture of the globe can do without arrives behind it
+    loadMajor().then(() => map.addMajors()).catch(console.warn);
+    loadDetail().then(() => map.addStateLabels()).catch(console.warn);
+    map.map.once('idle', () => fetch(dataURL('countries.geojson'), { priority: 'low' }).then(r => r.arrayBuffer()).then(() => map.bordersReady()).catch(() => {}));
+    // city sights (~250 KB)
     loadSights().then(() => { store._touch(); map.addSights(); ui.onSightsLoaded(); }).catch(console.warn);
     step(100, 'Bon voyage!');
     landingReady(ui);

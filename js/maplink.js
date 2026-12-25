@@ -52,7 +52,11 @@ class MapLink {
     this.onChange = () => this.draw(); store.addEventListener('change', this.onChange);
     this.draw(); this.layout();
     const at = them.been.length ? them.been : them.wish;
-    ui.map.fitPoints(at.map(c => country(c).label), { maxZoom: 3 });
+    const points = at.map(c => country(c).label), m = ui.map.map;
+    ui.map.fitPoints(points, { maxZoom: 3 });
+    const turn = () => setTimeout(() => { if (!this.closed && !this.touched) ui.map.turn(points); }, 1600);
+    m.getCanvasContainer().addEventListener('pointerdown', () => { this.touched = true; }, { once: true });
+    if (m.isEasing()) m.once('moveend', turn); else turn();
   }
   draw() {
     const { them, ui } = this, mine = store.visitedCountries().filter(c => country(c)), has = new Set(mine), theirs = new Set(them.been);

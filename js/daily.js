@@ -62,17 +62,17 @@ class Daily {
     this.s = guess(this.s, this.lm, this.pick, !this.practice); this.pick = null;
     if (!this.practice) save(this.s);
     this.ui.map.setSelection(null);
-    this.paint(); this.draw(true);
+    this.paint(); this.fresh = true; this.draw(true); this.fresh = false;
     if (this.s.done) { this.reveal(); if (this.s.done === 1) this.ui.celebrate(); this.ui.refreshDaily?.(); }
   }
   reveal() { this.ui.map.flyTo(this.lm.lon, this.lm.lat, 4); }
 
   draw(focus) {
     const { s, lm, el } = this, clues = this.clues(), left = GUESSES - s.guesses.length, done = s.done;
-    const tries = clues.map(c => `<li style="--w:${c.color}"><span class="g-n">${flagHTML(c.cid)}<b>${esc(country(c.cid)?.name || c.cid)}</b></span><span>${c.right ? 'Right!' : `${c.km.toLocaleString()} km ${c.arrow}`}</span></li>`).join('');
+    const tries = clues.map(c => `<li style="--w:${c.color}"${this.fresh && c === clues.at(-1) ? ' class="new"' : ''}><span class="g-n">${flagHTML(c.cid)}<b>${esc(country(c.cid)?.name || c.cid)}</b></span><span>${c.right ? 'Right!' : `${c.km.toLocaleString()} km <svg class="g-arrow" viewBox="0 0 24 24" role="img" aria-label="${c.way}" style="transform:rotate(${c.turn}deg)"><path d="M12 2l8 9h-5v11H9V11H4z"/></svg>`}</span></li>`).join('');
     const last = clues.at(-1);
     const hints = [`Kind: ${catName(lm)}`, s.guesses.length >= 2 ? `Name: ${lm.name}` : '', s.guesses.length >= 4 ? lm.blurb : ''].filter(Boolean);
-    const head = `<div class="g-head"><canvas id="g-art" width="108" height="108" role="img" aria-label="${done ? esc(lm.name) : 'A pixel picture of today’s wonder'}"></canvas>
+    const head = `<div class="g-head"><canvas id="g-art" width="108" height="108" role="img" aria-label="${done ? esc(lm.name) : 'A pixel picture of today’s wonder'}"></canvas>${done === 1 ? `<span class="g-stamp${this.fresh ? ' new' : ''}" aria-hidden="true">FOUND</span>` : ''}
       <div><div class="g-kick">${this.practice ? 'PRACTICE ROUND' : `DAILY WONDER ${s.day}`}</div>`;
     if (!done) {
       el.innerHTML = `${head}<h2>Which country is this in?</h2>${hints.map(h => `<p class="g-hint">${esc(h)}</p>`).join('')}</div><button class="x" id="g-close" aria-label="Close the game">✕</button></div>
@@ -87,7 +87,7 @@ class Daily {
         <ol class="g-tries done">${tries}</ol>
         ${this.practice ? '' : `<p class="g-nums"><span><b>${s.streak}</b> day streak</span><span><b>${s.best}</b> best</span><span><b>${s.won}</b> of ${s.played} solved</span></p>`}
         <div class="row-btns">${this.practice ? '' : '<button class="pix-btn primary" id="g-share">Share result</button>'}<button class="pix-btn ${this.practice ? 'primary' : ''}" id="g-more">${this.practice ? 'Another one' : 'Practice round'}</button></div>
-        <div class="row-btns"><button class="pix-btn small ghost" id="g-been" aria-pressed="${been}">${been ? '✓ Collected' : 'I’ve been here'}</button>${been ? '' : `<button class="pix-btn small ghost" id="g-wish" aria-pressed="${wish}">${wish ? '★ On your wishlist' : '☆ Want to go'}</button>`}</div>
+        <div class="row-btns"><button class="pix-btn small ghost" id="g-been" aria-pressed="${been}">${been ? '<span class="gl" aria-hidden="true">✓</span>Collected' : 'I’ve been here'}</button>${been ? '' : `<button class="pix-btn small ghost" id="g-wish" aria-pressed="${wish}">${wish ? '<span class="gl" aria-hidden="true">★</span>On your wishlist' : '<span class="gl" aria-hidden="true">☆</span>Want to go'}</button>`}</div>
         ${this.practice ? '' : `<p class="muted g-next">Next wonder in ${untilMidnight()}.</p>`}`;
       if ($('#g-share', el)) $('#g-share', el).onclick = () => this.share();
       $('#g-more', el).onclick = () => this.start(true);

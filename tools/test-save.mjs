@@ -2,6 +2,7 @@
 // (Node 22 or newer.) The same things are checked in a real browser by tools/e2e-app.js.
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 let failed = 0, total = 0;
 const check = (name, ok, detail = '') => { total++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail !== '' ? '  — ' + detail : ''}`); };
@@ -146,11 +147,21 @@ console.log('\n— ticking countries off a list');
   check('only a plain tick can be taken off there', keptBy('FR') && keptBy('ES') && keptBy('PE') && !keptBy('IT'));
 }
 
+console.log('\n— the light files the map starts with');
+{
+  const { makeCore, stamp } = await import('./build_light.mjs'), core = file('data/core.json'), world = JSON.parse(file('data/world-light.geojson')), full = JSON.parse(file('data/countries.geojson'));
+  check('core.json matches meta.json (if not: node tools/build_light.mjs)', core === JSON.stringify(makeCore()));
+  check('world-light.geojson matches countries.geojson (if not: node tools/build_light.mjs)', world.from === stamp('countries.geojson'), world.from);
+  const ids = new Set(world.features.map(f => f.properties.id)), missing = full.features.map(f => f.properties.id).filter(i => !ids.has(i));
+  same('only specks are left out of the light outlines', missing.sort(), ['BJN', 'CSI', 'SCR', 'SER', 'VA']);
+  check('they are small: under 75 KB each, zipped', [core, file('data/world-light.geojson')].every(f => gzipSync(f).length < 75000));
+}
+
 console.log('\n— files');
 {
   const seen = new Set(), walk = f => { if (seen.has(f)) return; seen.add(f); for (const [, d] of file('js/' + f).matchAll(/^\s*(?:import|export)\s[^'"()]*?from\s+'\.\/([\w-]+\.js)'/gm)) if (d) walk(d); };
   walk('main.js'); check('the modules the app starts with are found', seen.size > 15 && seen.has('store.js') && seen.has('ui.js'), [...seen].join());
-  for (const f of ['daily.js', 'tick.js', 'share.js', 'maplink.js', 'offline.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
+  for (const f of ['daily.js', 'tick.js', 'share.js', 'maplink.js', 'offline.js', 'send.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
   const js = readdirSync(new URL('js/', ROOT)), more = [...file('js/offline.js').matchAll(/'js\/([\w-]+\.js)'/g)].map(m => m[1]);
   check('the offline list names real files', more.length > 3 && more.every(f => js.includes(f)), more.filter(f => !js.includes(f)).join());
   const { KNOWN } = await import('../js/known-places.js'), meta = JSON.parse(file('data/meta.json'));

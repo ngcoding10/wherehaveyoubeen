@@ -50,7 +50,7 @@ landmarks along the way.
 - **Daily wonder:** one pixel wonder a day, the same for everyone. Name its country in six guesses by tapping the
   globe or typing. Each guess says how far off it is and which way to go. It keeps a streak, shares a result without
   the answer, and has practice rounds. `?daily` opens it directly.
-- **Share your map:** a picture for a post (1080×1080) or a story (1080×1920), drawn in the browser, or a link that
+- **Share your map:** a picture with your flags for a post (1080×1080) or a story (1080×1920), drawn in the browser, or a link that
   carries your countries, wishlist countries and totals. Whoever opens the link sees both maps side by side. No account
   needed, nothing is uploaded, and notes, dates and home are never in it.
 - **Works offline** after the first visit (`sw.js`), for when you're on a plane or have no data abroad.

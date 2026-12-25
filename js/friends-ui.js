@@ -3,6 +3,7 @@ import { social, claimUsername, sendRequest, acceptRequest, deleteRequest, remov
 import { cloud, signIn, resumeSync, prepareSignIn } from './cloud.js';
 import { DATA, flagHTML, esc } from './data.js';
 import { LANDMARK_BY_ID } from './landmarks.js';
+import { store } from './store.js';
 import { paintSprites } from './ui.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -66,7 +67,11 @@ export class FriendsUI {
       <p class="blurb">Pick a username, add friends, and see who's been the most places. Compare countries side by side and see everywhere you've both been on the map.</p>
       ${this.pendingInvite ? `<p class="muted">You were invited to add <b>@${esc(this.pendingInvite)}</b>. Sign in first.</p>` : ''}
       <button class="gbtn" id="f-signin" ${cloud.ready && !cloud.failed ? '' : 'disabled'}>${cloud.failed ? 'Sign-in is unavailable. Reload to try again.' : cloud.ready ? 'Sign in with Google' : 'Loading…'}</button>
-      <p class="muted" style="margin-top:14px">Your friends only see your username, your stats and the places you've been, never your notes, dates or home base.</p>`;
+      <p class="muted" style="margin-top:14px">Your friends only see your username, your stats and the places you've been, never your notes, dates or home base.</p>
+      <div class="p-sec"><h3>NO ACCOUNT?</h3><p class="blurb">Send your map as a link. Your friend opens it and sees both your maps side by side, and can send theirs back.</p>
+      <button class="pix-btn small" id="f-link">Send a map link</button></div>`;
+    const link = import('./maplink.js'); link.catch(() => {});      // fetched now, so the share menu can open straight from the tap
+    $('#f-link').onclick = () => store.visitedCountries().length ? link.then(m => m.shareLink(this.ui), () => this.ui.toast('Couldn’t load that. Check your connection.')) : this.ui.openShare();
     // signIn() is called straight from the click, with nothing awaited first, so the browser lets the window open
     $('#f-signin').onclick = () => {
       signIn().catch(e => {

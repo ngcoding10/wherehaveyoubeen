@@ -95,6 +95,35 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('nothing sticks out sideways', await wide(p));
     await v.end();
   };
+  tests['start: light files first, the rest behind'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }), asked = []; v.c.on('request', r => { const f = /data\/([\w-]+\.(?:geo)?json)/.exec(r.url()); if (f) asked.push(f[1]); });
+    const p = await v.open(), first = f => asked.indexOf(f), src = () => p.evaluate(() => { const d = window.__app.map.map.getSource('countries').serialize().data; return typeof d === 'object' && d.from ? 'light' : 'detailed'; });
+    t.check('the light outlines and names come before the big files', first('core.json') >= 0 && first('world-light.geojson') >= 0 && ['meta.json', 'cities_major.json', 'sights.json'].every(f => first(f) < 0 || first(f) > Math.max(first('core.json'), first('world-light.geojson'))), asked.join());
+    t.check('zoomed out, the globe is drawn from the light outlines', await until(() => p.evaluate(() => window.__app.map.map.queryRenderedFeatures({ layers: ['countries-fill'] }).length > 20)) && await src() === 'light', await src());
+    t.check('the big cities and the region names arrive', await until(() => p.evaluate(async () => { const { DATA } = await import(new URL('./js/data.js', location.href).href); return DATA.major.length > 500 && Object.values(DATA.meta.states).every(s => s.bbox && s.label); })));
+    await p.evaluate(() => window.__app.ui.select('country', 'IT', { fly: true }));
+    t.check('zooming in brings the detailed borders', await until(async () => await src() === 'detailed') && await until(() => p.evaluate(() => { const m = window.__app.map.map; return m.isSourceLoaded('countries') && m.queryRenderedFeatures({ layers: ['countries-fill'] }).some(f => f.properties.id === 'IT'); })));
+    await v.end();
+    const w = await visitor(t); await w.c.route(/data\/(meta|cities_major)\.json/, r => r.abort()); const q = await w.open();
+    const sid = await q.evaluate(async () => { const { DATA } = await import(new URL('./js/data.js', location.href).href); return Object.keys(DATA.meta.states).find(k => DATA.meta.states[k].name === 'Texas'); });
+    await q.evaluate(id => window.__app.ui.select('state', id, { fly: true }), sid); await store(q, '(s, id) => s.set("s:" + id, { c: "US" })', sid);
+    t.check('a region can still be opened and saved if the rest never arrives', /Texas/.test(await q.textContent('#panel-body, #panel')) && (await w.items(q)).join() === 's:' + sid, (await w.items(q)).join());
+    w.errs.length = 0; await w.end();
+    const x = await visitor(t); await x.c.route('**/data/world-light.geojson', r => r.abort()); const y = await x.open();
+    t.check('without the light outlines it starts from the detailed ones', await until(() => y.evaluate(() => window.__app.map.map.queryRenderedFeatures({ layers: ['countries-fill'] }).length > 20))); await x.end();
+  };
+  tests['look: dialogs, numbers and the friends tab'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }); const p = await v.open(), cy = s => p.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top; }, s);
+    await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck'); const top = await until(async () => { const a = await cy('#tick-sheet .sheet-card'); await sleep(80); return a === await cy('#tick-sheet .sheet-card') && a; });
+    await p.evaluate(() => window.__app.ui.closeSheet(document.querySelector('#tick-sheet'))); t.check('a closed dialog lets taps through at once', await p.evaluate(y => !document.elementFromPoint(190, y + 40)?.closest('.sheet'), top)); t.check('and is gone after its short exit', await until(async () => !(await p.isVisible('#tick-sheet')), 1500));
+    await store(p, 's => s.set("c:IT", {})'); t.check('a total that goes up says so', await until(() => p.evaluate(() => document.querySelector('#sheet-peek .pk b')?.classList.contains('up'))) && !(await p.evaluate(() => document.querySelectorAll('#sheet-peek .pk b')[3].classList.contains('up'))));
+    await p.evaluate(() => { window.__app.ui.setTab('friends'); window.__app.ui.setSheet('full'); window.__app.ui.friendsUI.renderSignedOut(document.querySelector('#panel-body')); }); await p.waitForSelector('#f-link'); await p.evaluate(() => { navigator.share = async d => { window.sent = d.text; }; }); await p.tap('#f-link');
+    t.check('the friends tab can send a map link without an account', /#m=1\./.test(await until(() => p.evaluate(() => window.sent)) || ''));
+    await p.evaluate(() => { window.__app.ui.setTab('logbook'); }); await p.waitForSelector('.lb-mode button');
+    t.check('the labels sit in the middle of the two-way switches', await p.evaluate(() => [...document.querySelectorAll('.lb-mode button')].every(b => { const r = document.createRange(); r.selectNodeContents(b); const a = r.getBoundingClientRect(), c = b.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (c.left + c.right) / 2) < 3; })));
+    t.check('the hint in the search box fits', await p.evaluate(() => { const i = document.querySelector('#search'), c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(i).font; const s = getComputedStyle(i); return c.measureText(i.placeholder).width < i.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }));
+    await v.end();
+  };
   tests['old save: opened, used and reloaded'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open();
     t.check('opening it changes nothing', await v.saved(p) === OLD);
@@ -166,14 +195,14 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('a second tap takes it off, and the count follows', (await v.items(p)).join() === 'c:DZ,c:KE' && /2 of 195/.test(await p.textContent('#tick-n')));
     await p.fill('#tick-q', 'uk'); t.check('the box finds short names', await p.isVisible('#tick-list [data-c=GB]') && !(await p.isVisible('#tick-list [data-c=KE]'))); await p.tap('#tick-list [data-c=GB]');
     t.check('rows are big enough for a thumb', (await p.locator('#tick-list [data-c=GB]').boundingBox()).height >= 44);
-    await p.tap('#tick-done'); t.check('Done shows them on the map', !(await p.isVisible('#tick-sheet')) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
+    await p.tap('#tick-done'); t.check('Done shows them on the map', await until(async () => !(await p.isVisible('#tick-sheet')), 1500) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
     const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open(); await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck');
     for (const c of ['JP', 'ID', 'FR']) await p.tap(`#tick-list [data-c=${c}]`);
     t.check('a country with notes or places in it can\'t be un-ticked by accident', await w.saved(p) === OLD); await w.end();
   };
   tests['back button: closes a sheet'] = async t => {
     const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.keyboard.press('Escape');
-    t.check('Escape (Back on Android) closes it and leaves the map', !(await p.isVisible('#quick-sheet')) && await p.isVisible('#quick-fab')); await v.end();
+    t.check('Escape (Back on Android) closes it and leaves the map', await until(async () => !(await p.isVisible('#quick-sheet')), 1500) && await p.isVisible('#quick-fab')); await v.end();
   };
   tests['daily: a whole game on a phone'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open('?daily'); await p.waitForSelector('#daily');
@@ -187,11 +216,13 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('tapping a country on the globe offers it as a guess', go && /Guess Libya/i.test(await p.textContent('#g-go')), go ? await p.textContent('#g-go') : 'no button'); await v.shot(p, 'daily-tap');
     const wrong = ['LY', 'BR', 'NZ', 'IS'].filter(c => c !== lm.cc).slice(0, 2);
     for (const c of wrong) { await pick(p, await country(c)); await p.tap('#g-go'); }
-    t.check('wrong guesses are listed with how far and which way', await p.locator('.g-tries li').count() === 2 && /km/.test(await p.textContent('.g-tries')));
+    t.check('wrong guesses are listed with how far and which way', await p.locator('.g-tries li').count() === 2 && /km/.test(await p.textContent('.g-tries')) && await p.locator('.g-tries .g-arrow').count() === 2);
+    t.check('the arrow points the way it says', await p.evaluate(() => { const way = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']; return [...document.querySelectorAll('.g-arrow')].every(a => way[Math.round(+/rotate\((\d+)deg/.exec(a.getAttribute('style'))[1] / 45) % 8] === a.getAttribute('aria-label')); }));
     t.check('its name comes as a hint after two', (await p.textContent('#daily')).includes(lm.name));
     await p.reload(); await v.start(p); await p.tap('#daily-btn'); await p.waitForSelector('#daily'); t.check('a reload keeps the guesses', await p.locator('.g-tries li').count() === 2);
     await pick(p, await country(lm.cc)); await p.tap('#g-go'); await p.waitForSelector('#g-share'); await v.shot(p, 'daily-done');
     const s = await p.evaluate(() => JSON.parse(localStorage.getItem('whyb.daily.v1')));
+    t.check('finding it stamps the picture', /FOUND/.test(await p.textContent('.g-stamp')));
     t.check('the right country ends it, with a streak of one', s.done === 1 && s.streak === 1 && s.guesses.length === 3, JSON.stringify(s));
     await p.evaluate(() => { navigator.share = async d => { window.sent = d.text; }; }); await p.tap('#g-share');
     const text = await until(() => p.evaluate(() => window.sent)); t.check('Share sends squares and a link, not the answer', /^Daily Wonder \d+: 3\/6/.test(text || '') && !text.includes(lm.name) && /\?daily$/.test(text), text);
@@ -212,17 +243,27 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
   tests['share: the picture'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); const p = await v.open(); await p.evaluate(() => { window.__app.ui.setTab('stats'); window.__app.ui.setSheet('full'); }); await p.tap('#st-share'); await p.waitForSelector('#share-pic img'); await v.shot(p, 'share');
     const size = () => p.evaluate(async () => { const i = document.querySelector('#share-pic img'); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] === 0x3b && d[k + 1] === 0x82 && d[k + 2] === 0xf6) n++; return [c.width, c.height, n]; });
+    t.check('without a connection for the flags there is still a picture', await p.isVisible('#share-pic img'));
     const a = await size(); t.check('a square picture with the visited countries coloured in', a[0] === 1080 && a[1] === 1080 && a[2] > 1500, a.join());
     await p.tap('[data-shape=story]'); const b = await until(async () => { const s = await size(); return s[1] === 1920 && s; }); t.check('and a tall one for stories', b && b[2] > 1500);
     await p.evaluate(() => { navigator.canShare = () => true; navigator.share = async d => { window.sent = d.files?.[0] ? [d.files[0].type, d.files[0].size] : d.text; }; }); await p.tap('#share-go');
     const f = await until(() => p.evaluate(() => window.sent)); t.check('Share hands the phone a PNG', f?.[0] === 'image/png' && f[1] > 10000, String(f));
     await p.evaluate(() => { window.sent = null; }); await p.tap('#share-link'); const link = await until(() => p.evaluate(() => window.sent)); t.check('the link button sends a map link', /#m=1\./.test(link || ''), link);
     t.check('nothing sticks out sideways', await wide(p)); await v.end();
+    // with the flags: every one of this visitor's countries, drawn in one flat colour here so they can be counted
+    const w = await visitor(t, { seed: { [KEY]: JSON.stringify({ items: { 'c:FR': {}, 'c:JP': {}, 'c:BR': {} }, removed: {} }) } }); let n = 0;
+    await w.c.route('https://cdn.jsdelivr.net/**', r => { n++; r.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*' }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><path fill="#ff00aa" d="M0 0h640v480H0z"/></svg>' }); });
+    const q = await w.open(), pink = kind => q.evaluate(async k => { const c = await (await import(new URL('./js/share.js', location.href).href)).drawPicture(k), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 0xaa) n++; return n; }, kind);
+    const ps = await pink('post'), st = await pink('story'), one = s => 3 * 24 * s * 18 * s; t.check('the flags of the visited countries are in both pictures', n >= 3 && [2, 3, 4, 5].some(s => ps === one(s)) && st === one(5), `${ps} ${st}`); await w.end();
   };
   tests['map link: opened by someone else'] = async t => {
     const v = await visitor(t); let p = await v.open('#m=1.FRITJP..NZ-.4-9-3'); await p.waitForSelector('#map-link'); await v.shot(p, 'link-new');
     t.check('someone new sees the map and a way to start their own', /3 countries/.test(await p.textContent('#map-link')) && /Make my own/.test(await p.textContent('#g-main')));
     t.check('looking saves nothing', !(await v.items(p)).length);
+    await p.close(); p = await v.open('#m=1.FRITPENZ..-.4-9-3'); await p.waitForSelector('#map-link'); await until(() => p.evaluate(() => !window.__app.map._flight));
+    const lng = () => p.evaluate(() => window.__app.map.map.getCenter().lng), l0 = await lng();
+    t.check('the globe turns to show the ones round the back', await until(async () => Math.abs(await lng() - l0) > 12, 12000));
+    await p.touchscreen.tap(195, 200); await sleep(200); const l1 = await lng(); await sleep(700); t.check('and a touch stops it', Math.abs(await lng() - l1) < 0.01, `${l1} ${await lng()}`);
     await p.tap('#g-main'); t.check('which opens Quick add', await p.isVisible('#quick-sheet')); await p.close();
     const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open('#m=1.FRITJP..NZ-.4-9-3'); await p.waitForSelector('#map-link'); await w.shot(p, 'link-both');
     const text = (await p.textContent('.g-key')).replace(/\s+/g, ' '); t.check('with places of your own it says what you share', /2 ?both of you.*1 ?only them.*4 ?only you/.test(text), text);
@@ -253,7 +294,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     const start = async () => { await p.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 }); await p.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); }); await p.waitForSelector('#boot.done', { state: 'attached' }); };
     try {
       await p.goto(url); await start(); await store(p, 's => s.set("c:FR", {})');
-      t.check('the first visit saves a copy of the app', await until(() => p.evaluate(async () => { const k = (await (await caches.open('whyb-app-1')).keys()).map(r => r.url); return ['js/daily.js', 'js/share.js', 'js/maplink.js', 'js/send.js', 'data/countries.geojson', 'js/landmark-sprites.js'].every(f => k.some(u => u.endsWith(f))); }), 30000));
+      t.check('the first visit saves a copy of the app', await until(() => p.evaluate(async () => { const k = (await (await caches.open('whyb-app-1')).keys()).map(r => r.url); return ['js/daily.js', 'js/share.js', 'js/maplink.js', 'js/send.js', 'data/countries.geojson', 'data/core.json', 'data/world-light.geojson', 'data/meta.json', 'js/landmark-sprites.js'].every(f => k.some(u => u.endsWith(f))); }), 30000));
       await sleep(400); await srv.stop(); const t0 = Date.now(); await p.goto(url); await start();
       t.check('it opens with the server gone', (await p.textContent('#sheet-peek')).includes('1'), `${Date.now() - t0} ms`);
       await store(p, 's => s.set("c:JP", {})'); await p.reload(); await start(); t.check('and keeps what you add', await p.evaluate(k => Object.keys(JSON.parse(localStorage.getItem(k)).items).join(), KEY) === 'c:FR,c:JP');

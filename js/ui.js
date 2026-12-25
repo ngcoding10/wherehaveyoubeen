@@ -1,6 +1,6 @@
 // Everything outside the map canvas: panels, popups, search, passport, stats, settings, account.
 import { store, DEFAULT_SETTINGS } from './store.js';
-import { loadStates, loadCountries, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc, keepLast, foldedNames } from './data.js';
+import { loadStates, loadCountries, loadDetail, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc, keepLast, foldedNames } from './data.js';
 import { LANDMARKS, LANDMARK_BY_ID, CATEGORIES, SIGHTS, lmById, isWonder, catName, cityLandmarks, countryLandmarks, loadSights, sightsLoaded } from './landmarks.js';
 import { renderSprite, renderIcon, loadSprites, spriteReady, SPRITE_SIZE } from './sprites.js';
 import { THEMES } from './map.js';
@@ -305,6 +305,7 @@ export class UI {
     }
     if (type === 'state') {
       const s = stateMeta(id); if (!s) return null;
+      if (!s.bbox) await loadDetail().catch(() => {});
       return { key: 's:' + id, cid: s.cid, name: s.name, sub: `${s.type || 'Region'} · ${country(s.cid)?.name}`, meta: s, lngLat: s.label,
         data: { c: s.cid }, parents: [['c:' + s.cid, {}]] };
     }
@@ -526,9 +527,9 @@ export class UI {
     const on = store.isVisited(info.key);
     const icon = type === 'landmark' ? `<canvas data-sprite="${info.lm.sprite}"></canvas>` : flagHTML(info.cid);
     const extra = type === 'city' && info.city.p ? ` · pop. ${fmtPop(info.city.p)}` : '';
-    const verb = type === 'landmark' ? (on ? '★ COLLECTED' : '☆ I’VE BEEN HERE') : (on ? '✓ BEEN HERE' : 'I’VE BEEN HERE');
+    const verb = type === 'landmark' ? (on ? '<span class="gl" aria-hidden="true">★</span>COLLECTED' : '<span class="gl" aria-hidden="true">☆</span>I’VE BEEN HERE') : (on ? '<span class="gl" aria-hidden="true">✓</span>BEEN HERE' : 'I’VE BEEN HERE');
     return `<div class="pop-h">${icon}<div><b>${esc(info.name)}</b><small>${esc(info.sub)}${extra}</small></div></div>
-      <div class="pop-btns"><button class="pix-btn ${on ? 'primary' : ''}" data-act="toggle">${verb}</button>${!on || store.isWished(info.key) ? `<button class="pix-btn ghost star ${store.isWished(info.key) ? 'on' : ''}" data-act="wish" title="${store.isWished(info.key) ? 'Remove from wishlist' : 'Add to wishlist'}" aria-label="Wishlist" aria-pressed="${store.isWished(info.key)}">${store.isWished(info.key) ? '★' : '☆'}</button>` : ''}<button class="pix-btn ghost" data-act="explore">EXPLORE ›</button></div>`;
+      <div class="pop-btns"><button class="pix-btn ${on ? 'primary' : ''}" data-act="toggle">${verb}</button>${!on || store.isWished(info.key) ? `<button class="pix-btn ghost star ${store.isWished(info.key) ? 'on' : ''}" data-act="wish" title="${store.isWished(info.key) ? 'Remove from wishlist' : 'Add to wishlist'}" aria-label="Wishlist" aria-pressed="${store.isWished(info.key)}"><span class="gl">${store.isWished(info.key) ? '★' : '☆'}</span></button>` : ''}<button class="pix-btn ghost" data-act="explore">EXPLORE ›</button></div>`;
   }
   wirePopup(el) {
     paintSprites(el);
@@ -619,7 +620,7 @@ export class UI {
     if (!on || store.isWished(info.key)) {
       const wb = document.createElement('button');
       wb.className = 'pix-btn wish-btn' + (store.isWished(info.key) ? ' on' : '');
-      wb.innerHTML = store.isWished(info.key) ? '★ ON YOUR WISHLIST' : '☆ ADD TO WISHLIST';
+      wb.innerHTML = store.isWished(info.key) ? '<span class="gl" aria-hidden="true">★</span>ON YOUR WISHLIST' : '<span class="gl" aria-hidden="true">☆</span>ADD TO WISHLIST';
       wb.onclick = () => this.toggleWish(info);
       $('#been-btn').after(wb);
     }
@@ -659,7 +660,7 @@ export class UI {
   async renderCountryExtra(el, info) {
     const cid = info.cid;
     const lms = LANDMARKS.filter(l => l.cc === cid);
-    el.innerHTML = `<button class="pix-btn small trip-open" id="trip-open">＋ Which cities &amp; sights did you visit?</button>
+    el.innerHTML = `<button class="pix-btn small trip-open" id="trip-open"><span class="gl" aria-hidden="true">＋</span>Add cities and sights</button>
       ${lms.length ? `<div class="p-sec"><h3>WONDERS HERE <span>${lms.length}</span></h3><div class="lm-chips">${lms.map(l => lmChip(l)).join('')}</div></div>` : ''}
       <div id="sights-by-city"></div>
       <div class="p-sec"><h3>REGIONS <span>${info.meta.nstates}</span></h3><input class="filter-input" id="st-filter" placeholder="Filter regions…" aria-label="Filter regions"><div class="ck-list" id="st-list" style="margin-top:8px"></div></div>
@@ -816,7 +817,7 @@ export class UI {
     body.innerHTML = `
       <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? 'Welcome back, traveler' : 'Start your logbook'}</h2></div>
       <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
-      <div class="row-btns"><button class="pix-btn small primary" id="w-tick">✓ Tick countries off a list</button><button class="pix-btn small" id="w-quick">＋ Type places</button><button class="pix-btn small" id="w-locate">📍 Check in where I am</button><button class="pix-btn small ghost" id="w-search">🔎 Search</button></div>
+      <div class="row-btns"><button class="pix-btn small primary" id="w-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="w-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button><button class="pix-btn small" id="w-locate">${ICON.locate}Check in where I am</button><button class="pix-btn small ghost" id="w-search">${ICON.search}Search</button></div>
       ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
       <div class="p-sec"><h3>DAILY WONDER${daily.streak ? ` <span>${daily.streak} day streak</span>` : ''}</h3>
         <button class="lm-chip daily-card" id="w-daily"><canvas data-sprite="${lmById(daily.id)?.sprite || 'ruins'}" style="width:72px;height:72px"></canvas>
@@ -845,7 +846,7 @@ export class UI {
   // ---- logbook ----
   renderLogbook(body) {
     const nW = store.wishEntries().length;
-    const sw = `<div class="seg lb-mode" role="group" aria-label="Show"><button data-lbm="been" class="${this.lbMode !== 'wish' ? 'active' : ''}">✓ Been</button><button data-lbm="wish" class="${this.lbMode === 'wish' ? 'active' : ''}">☆ Wishlist${nW ? ` (${nW})` : ''}</button></div>`;
+    const sw = `<div class="seg lb-mode" role="group" aria-label="Show"><button data-lbm="been" class="${this.lbMode !== 'wish' ? 'active' : ''}"><span class="gl" aria-hidden="true">✓</span>Been</button><button data-lbm="wish" class="${this.lbMode === 'wish' ? 'active' : ''}"><span class="gl" aria-hidden="true">☆</span>Wishlist${nW ? ` (${nW})` : ''}</button></div>`;
     const wireSw = () => $$('[data-lbm]', body).forEach(b => b.onclick = () => { this.lbMode = b.dataset.lbm; this.renderPanel(true); });
     if (this.lbMode === 'wish') { this.renderWishlist(body, sw); wireSw(); return; }
     this.renderBeen(body, sw); wireSw();
@@ -857,7 +858,7 @@ export class UI {
     const subOf = (t, id, v) => t === 'c' ? country(id)?.cont : t === 's' ? country(stateMeta(id)?.cid)?.name : t === 'ci' ? country(v.c)?.name : country(lmById(id)?.cc || v.c)?.name;
     const iconOf = (t, id, v) => t === 'l' ? `<canvas data-sprite="${lmById(id)?.sprite || 'ruins'}" style="width:30px;height:30px"></canvas>` : flagHTML(t === 'c' ? id : t === 's' ? stateMeta(id)?.cid : v.c);
     const done = W.filter(([k]) => store.isVisited(k)).length;
-    let html = sw + `<div class="row-btns" style="margin:10px 0 4px"><button class="pix-btn small primary" id="wl-quick">＋ Add places to wishlist</button></div>`;
+    let html = sw + `<div class="row-btns" style="margin:10px 0 4px"><button class="pix-btn small primary" id="wl-quick"><span class="gl" aria-hidden="true">＋</span>Add places to wishlist</button></div>`;
     if (!W.length) html += `<div class="empty"><p>Your wishlist is empty.<br>Tap <b>☆</b> on any country, city or wonder, or use Quick add, to save places you want to go. They show on the map with diagonal stripes.</p></div>`;
     else html += `<p class="muted">${W.length} place${W.length === 1 ? '' : 's'} on your wishlist${done ? ` · ${done} already visited 🎉` : ''}. Shown on the map with stripes (toggle with ⭐).</p>`;
     for (const [t, [title, type]] of Object.entries(groups)) {
@@ -867,7 +868,7 @@ export class UI {
       html += `<div class="cont-h"><span>${title}</span><span>${list.length}</span></div>` + list.map(([id, v, k]) => {
         const been = store.isVisited(k);
         return `<div class="wl ${been ? 'done' : ''}"><button class="wl-go" data-sel="${type}:${id}:${v.c || ''}">${iconOf(t, id, v)}<span><b>${esc(nameOf(t, id, v) || id)}</b><small>${esc(subOf(t, id, v) || '')}</small></span></button>
-          ${been ? '<span class="wl-done">✓ been</span>' : `<button class="pix-btn small" data-been="${esc(k)}" data-type="${type}" data-id="${esc(id)}" data-cid="${esc(v.c || '')}" title="Mark as visited">✓ Been</button>`}
+          ${been ? '<span class="wl-done">✓ been</span>' : `<button class="pix-btn small" data-been="${esc(k)}" data-type="${type}" data-id="${esc(id)}" data-cid="${esc(v.c || '')}" title="Mark as visited"><span class="gl" aria-hidden="true">✓</span>Been</button>`}
           <button class="wl-x" data-unwish="${esc(k)}" title="Remove from wishlist" aria-label="Remove from wishlist">✕</button></div>`;
       }).join('');
     }
@@ -884,7 +885,7 @@ export class UI {
   renderBeen(body, sw) {
     const cs = store.visitedCountries();
     if (!cs.length && !store.landmarks().length) {
-      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Tap a country on the map to stamp your first one, or add a whole list at once.</p><div class="row-btns"><button class="pix-btn primary small" id="lb-tick">✓ Tick countries off a list</button><button class="pix-btn small" id="lb-quick">＋ Type places</button></div></div>`;
+      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Tap a country on the map to stamp your first one, or add a whole list at once.</p><div class="row-btns"><button class="pix-btn primary small" id="lb-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="lb-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button></div></div>`;
       $('#lb-quick').onclick = () => this.openQuick(); $('#lb-tick').onclick = () => this.openTick();
       return;
     }
@@ -892,7 +893,7 @@ export class UI {
     const byCont = {};
     for (const cid of cs) { const c = country(cid); (byCont[c?.cont || 'Other'] ||= []).push(cid); }
     const cities = store.cities(), states = store.visitedStates(), lms = store.landmarks();
-    let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…" aria-label="Filter your logbook"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap">＋ Quick add</button></div>`;
+    let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…" aria-label="Filter your logbook"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap"><span class="gl" aria-hidden="true">＋</span>Quick add</button></div>`;
     html += backupHint();
     for (const cont of [...CONTINENTS, 'Seven seas (open ocean)', 'Other']) {
       const list = byCont[cont]; if (!list) continue;
@@ -946,7 +947,7 @@ export class UI {
 
   // ---- landmarks / wonders ----
   renderLandmarks(body) {
-    const sw = `<div class="seg lb-mode" role="group" aria-label="Show"><button data-lmm="wonders" class="${this.lmMode !== 'sights' ? 'active' : ''}">★ Wonders</button><button data-lmm="sights" class="${this.lmMode === 'sights' ? 'active' : ''}">City sights</button></div>`;
+    const sw = `<div class="seg lb-mode" role="group" aria-label="Show"><button data-lmm="wonders" class="${this.lmMode !== 'sights' ? 'active' : ''}"><span class="gl" aria-hidden="true">★</span>Wonders</button><button data-lmm="sights" class="${this.lmMode === 'sights' ? 'active' : ''}">City sights</button></div>`;
     const wireSw = () => $$('[data-lmm]', body).forEach(b => b.onclick = () => { this.lmMode = b.dataset.lmm; this.renderPanel(true); });
     if (this.lmMode === 'sights') { this.renderSightsTab(body, sw); wireSw(); return; }
     const got = new Set(store.landmarks().filter(isWonder));
@@ -1044,12 +1045,14 @@ export class UI {
     const word = (n, one, many) => n === 1 ? one : many;
     const totals = [[st.un, word(st.un, 'country', 'countries'), 'var(--c-country)'], [st.states, word(st.states, 'state', 'states'), 'var(--c-state)'],
       [st.cities, word(st.cities, 'city', 'cities'), 'var(--c-city)'], [st.lms, word(st.lms, 'wonder', 'wonders'), 'var(--c-landmark)']];
+    const was = this._totals; this._totals = totals.map(([n]) => n);      // a number that just went up gives a small hop
+    const up = i => was && totals[i] && totals[i][0] > was[i] ? ' class="up"' : '';
     $('#ribbon').innerHTML = [...totals,
       [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'of world', 'var(--ink-3)'],
-    ].map(([n, l, c]) => `<div class="rb"><b>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
+    ].map(([n, l, c], i) => `<div class="rb"><b${up(i)}>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
     $('#brand-sub').textContent = st.un ? `${st.un} ${word(st.un, 'country', 'countries')} & counting` : 'your world logbook';
     $('#sheet-peek').innerHTML = [...totals, [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'world', 'var(--ink-3)']]
-      .map(([n, l, c]) => `<div class="pk"><b>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
+      .map(([n, l, c], i) => `<div class="pk"><b${up(i)}>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
   }
   renderLegend() {
     const C = store.settings.colors;
@@ -1179,7 +1182,7 @@ export class UI {
     const c = h.city;
     const where = c ? `${esc(c.n)}${c.sid ? ', ' + esc(stateMeta(c.sid)?.name) : ''}` : 'Somewhere wonderful';
     const html = `<div class="pop-h">${h.cid ? flagHTML(h.cid) : ''}<div><b>You’re in ${where}</b><small>${esc(country(h.cid)?.name || 'Unknown waters')}${c ? ` · ${c.d.toFixed(1)} km from centre` : ''}</small></div></div>
-      <div class="pop-btns">${c ? `<button class="pix-btn primary" data-act="checkin">${store.has('ci:' + c.id) ? '✓ CHECKED IN' : '✓ CHECK IN'}</button>` : ''}<button class="pix-btn ghost" data-act="home">🏠 SET HOME</button></div>`;
+      <div class="pop-btns">${c ? `<button class="pix-btn primary" data-act="checkin">${store.has('ci:' + c.id) ? '✓ CHECKED IN' : '✓ CHECK IN'}</button>` : ''}<button class="pix-btn ghost" data-act="home">${ICON.home}SET HOME</button></div>`;
     this.map.showPopup([h.lon, h.lat], html, el => {
       const ci = $('[data-act=checkin]', el);
       if (ci) ci.onclick = async () => {

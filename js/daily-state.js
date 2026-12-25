@@ -61,7 +61,7 @@ export function clue(l, cid, label) {
   const b = Math.atan2(Math.sin(dl) * Math.cos(l.lat * r), Math.cos(lat * r) * Math.sin(l.lat * r) - Math.sin(lat * r) * Math.cos(l.lat * r) * Math.cos(dl));
   const i = (Math.round(b / (Math.PI / 4)) + 8) % 8;
   const [square, color, warmth] = km < 1000 ? ['🟥', '#ef4444', 'Very close'] : km < 3000 ? ['🟧', '#f97316', 'Close'] : km < 6000 ? ['🟨', '#facc15', 'Warmer'] : ['🟦', '#60a5fa', 'Far off'];
-  return { right: false, km: Math.round(km), arrow: ARROWS[i], way: WAYS[i], square, color, warmth };
+  return { right: false, km: Math.round(km), arrow: ARROWS[i], way: WAYS[i], turn: Math.round(b / r + 360) % 360, square, color, warmth };
 }
 /** What gets shared: the squares, never the answer. */
 export function shareText(s, clues, url) {

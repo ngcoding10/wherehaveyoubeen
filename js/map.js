@@ -109,7 +109,9 @@ export class WorldMap extends EventTarget {
     // sources
     m.addSource('omt', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' }); // real OpenStreetMap data
     // the map's worker downloads and parses these itself, off the main thread
-    m.addSource('countries', { type: 'geojson', data: dataURL('countries.geojson'), promoteId: 'id', tolerance: 0.3 });
+    // country shapes: light ones for the first picture of the globe, the detailed ones as soon as you zoom in (ensureBorders)
+    this._borders = !DATA.world;
+    m.addSource('countries', { type: 'geojson', data: DATA.world || dataURL('countries.geojson'), promoteId: 'id', tolerance: 0.3 });
     // state borders (2.4 MB) load once they can show: zoomed in past the whole-world view, or a state is in the logbook
     m.addSource('states', { type: 'geojson', data: fc([]), promoteId: 'id', tolerance: 0.3 });
     this._statesLoaded = false;
@@ -117,7 +119,7 @@ export class WorldMap extends EventTarget {
     m.addSource('graticule', { type: 'geojson', data: graticule() });
     m.addSource('country-labels', { type: 'geojson', data: fc(Object.entries(meta.countries).map(([id, c]) =>
       pt(c.label, { id, name: c.name, area: c.area || 0, mz: c.area > 1.5e6 ? 1 : c.area > 4e5 ? 2 : c.area > 1e5 ? 3 : c.area > 2e4 ? 4 : 5 }))) });
-    m.addSource('state-labels', { type: 'geojson', data: fc(Object.entries(meta.states).map(([id, s]) => pt(s.label, { id, name: s.name, cid: s.cid }))) });
+    m.addSource('state-labels', { type: 'geojson', data: fc([]) });   // filled by addStateLabels
     m.addSource('ocean-labels', { type: 'geojson', data: fc(OCEANS.map(([name, x, y]) => pt([x, y], { name }))) });
     m.addSource('cities', { type: 'geojson', data: fc([]), promoteId: 'id' });
     m.addSource('visited-cities', { type: 'geojson', data: fc([]) });
@@ -250,13 +252,13 @@ export class WorldMap extends EventTarget {
 
     m.moveLayer('country-labels'); // country names win label placement over sprites
     for (const l of m.getStyle().layers) if (l.filter && matchesNothing(l.filter)) this._filter(l.id, l.filter); else if (l.source === 'states-hd') this._syncVisibility(l.id);
-    m.on('zoom', () => { if (m.getZoom() >= 1.8) this.ensureStates(); });
+    m.on('zoom', () => { if (m.getZoom() >= 1.8) { this.ensureBorders(); this.ensureStates(); } });
     m.once('idle', () => { if (m.style?.stylesheet) m.style.stylesheet.transition = { duration: 300, delay: 0 }; });
-    if (m.getZoom() >= 1.8) this.ensureStates();
+    if (m.getZoom() >= 1.8) { this.ensureBorders(); this.ensureStates(); }
     this.applyLandmarkVisibility();
     this.applyTheme();
     this.refreshVisited();
-    this._setCities();
+    if (DATA.major.length) this.addMajors();
     this._wire();
     this.applyProjection(true);
   }
@@ -304,6 +306,15 @@ export class WorldMap extends EventTarget {
   }
 
   /** Start drawing state borders (the map's worker fetches the file). Safe to call often. */
+  /** Swap the light country outlines for the detailed ones. The old ones stay on screen until the new ones are ready. */
+  ensureBorders() {
+    if (this._borders) return;
+    this._borders = true;
+    this.map.getSource('countries').setData(dataURL('countries.geojson'));
+  }
+  /** The detailed borders are in the browser's cache. A big screen shows the difference even zoomed out; a phone doesn't. */
+  bordersReady() { if (this.container.clientWidth > 820) this.ensureBorders(); }
+  addStateLabels() { this.map.getSource('state-labels').setData(fc(Object.entries(DATA.meta.states).filter(([, s]) => s.label).map(([id, s]) => pt(s.label, { id, name: s.name, cid: s.cid })))); }
   ensureStates() {
     if (this._statesLoaded) return;
     this._statesLoaded = true;
@@ -433,7 +444,8 @@ export class WorldMap extends EventTarget {
   _majors(cids) {
     return DATA.major.filter(r => !cids || cids.includes(r[2])).map(([gid, n, cid, lat, lon, p, cap]) => pt([lon, lat], { id: gid, n, cid, p, cap, mz: cap ? 2 : cityMinZoom(p, 0) }));
   }
-  _setCities() { this.map.getSource('cities').setData(fc(this._majors())); }
+  /** The big cities have arrived. Countries whose full town list got here first already have theirs. */
+  addMajors() { this._change('cities', { remove: [], add: this._majors().filter(f => !this.townIds.has(f.properties.cid)) }); }
   /** Put all the towns of these countries on the map. Only what changed is sent to the map's worker: it used to get the
    *  full lists of up to 14 countries again (100,000 towns) for every new one. */
   async ensureCities(cids) {
@@ -442,7 +454,7 @@ export class WorldMap extends EventTarget {
     const add = [], remove = [];
     for (const c of todo) this.townIds.set(c, []);       // asked for: a second call mustn't fetch them again
     await Promise.all(todo.map(async cid => {
-      const d = await loadCountryCities(cid).catch(e => { this.townIds.delete(cid); throw e; });
+      const d = await loadCountryCities(cid).catch(e => { this.townIds.delete(cid); if (DATA.major.length) this._change('cities', { remove: [], add: this._majors([cid]) }); throw e; });
       if (!this.townIds.has(cid)) return;
       this.townIds.set(cid, d.cities.map(c => c[0]));
       for (const [gid, n, lat, lon, p, si, flag] of d.cities)
@@ -547,6 +559,7 @@ export class WorldMap extends EventTarget {
 
   // ---------- camera ----------
   fitBBox(b, opts = {}) {
+    if (!b) return;                                     // a region opened without a connection, before its box ever arrived
     // Alaska, Fiji and a few others straddle the date line, so their box runs the whole way round: go to their middle instead
     if (b[2] - b[0] > 170 && opts.label) return this._fly({ center: opts.label, zoom: opts.maxZoom > 7 ? 3.4 : 2.4 });
     const small = this.container.clientWidth <= 820;
@@ -572,6 +585,17 @@ export class WorldMap extends EventTarget {
     this.fitBBox([west, s, east, n], { maxZoom: 5.5, ...opts });
   }
   /** Back out to the whole world, facing the person's own side of it. */
+  /** One slow turn of the globe, so places round the back are seen too. Any touch stops it. */
+  turn(points) {
+    const m = this.map, { lng, lat } = m.getCenter(), r = Math.PI / 180;
+    const hidden = points.some(([a, b]) => Math.sin(b * r) * Math.sin(lat * r) + Math.cos(b * r) * Math.cos(lat * r) * Math.cos((a - lng) * r) < 0.2);
+    if (!hidden || store.settings.projection !== 'globe' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let step = 0; const box = m.getCanvasContainer(), stop = () => { step = 9; for (const e of ['pointerdown', 'wheel', 'keydown']) box.removeEventListener(e, stop); };
+    for (const e of ['pointerdown', 'wheel', 'keydown']) box.addEventListener(e, stop, { passive: true });
+    const flight = this._flight;                        // any other flight (closing the card, picking a place) ends the turn too
+    const go = () => { if (step >= 4 || this._flight !== flight) return stop(); step++; m.easeTo({ center: [lng - step * 90, lat], duration: 4500, easing: t => t }); m.once('moveend', go); };
+    go();
+  }
   worldView() {
     const proj = store.settings.projection;
     this._fly({ center: startCenter(proj), zoom: this._worldZoom(), speed: 1.6 });

@@ -60,8 +60,8 @@
   <meta name="apple-mobile-web-app-title" content="Been There">
   <link rel="preload" href="assets/fonts/press-start-2p-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="data/meta.json" as="fetch" crossorigin>
-  <link rel="preload" href="data/cities_major.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/core.json" as="fetch" crossorigin>
+  <link rel="preload" href="data/world-light.geojson" as="fetch" crossorigin>
   <link rel="modulepreload" href="js/main.js">
   <!-- map engine styles aren't needed for the first paint (the boot screen covers the map); kept before
        style.css so the site's overrides still win -->
@@ -84,7 +84,7 @@
 
     <div class="search" role="search">
       <svg viewBox="0 0 16 16" class="search-ico" aria-hidden="true" shape-rendering="crispEdges"><path d="M6 1h4v1h1v1h1v4h-1v1h-1v1H6V8H5V7H4V3h1V2h1V1zm0 2v4h4V3H6zm5 6h1v1h1v1h1v1h1v2h-2v-1h-1v-1h-1v-1h-1V9z" fill="currentColor"/></svg>
-      <input id="search" type="search" placeholder="Search a country, state, city or landmark…" autocomplete="off" spellcheck="false" aria-label="Search places">
+      <input id="search" type="search" placeholder="Search any place" autocomplete="off" spellcheck="false" aria-label="Search places">
       <div id="search-results" class="search-results" hidden></div>
     </div>
 
@@ -179,9 +179,9 @@
   <div class="sheet" id="quick-sheet" role="dialog" aria-modal="true" aria-label="Quick add places" hidden>
     <div class="sheet-card quick-card">
       <div class="sheet-head"><h2>QUICK ADD</h2><button class="x" data-close aria-label="Close">✕</button></div>
-      <button class="pix-btn small" id="quick-tick">✓ Tick countries off a list instead</button>
+      <button class="pix-btn small" id="quick-tick"><span class="gl" aria-hidden="true">✓</span>Tick a list instead</button>
       <p class="muted">Type the places you've been, separated by commas or new lines. Cities, states, countries and wonders all work, e.g. <i>London, Beijing, Miami, Paris, Texas, Japan, Eiffel Tower</i>.</p>
-      <div class="seg qmode" role="group" aria-label="Add to"><button data-qm="been" class="active">✓ Been there</button><button data-qm="wish">☆ Wishlist</button></div>
+      <div class="seg qmode" role="group" aria-label="Add to"><button data-qm="been" class="active"><span class="gl" aria-hidden="true">✓</span>Been there</button><button data-qm="wish"><span class="gl" aria-hidden="true">☆</span>Wishlist</button></div>
       <textarea id="quick-text" rows="5" aria-label="Places you have been" placeholder="London, Beijing, Miami&#10;Kyoto, Japan&#10;Bali&#10;Machu Picchu"></textarea>
       <div class="row-btns"><button class="pix-btn primary" id="quick-find">Find places</button><span class="muted" id="quick-status"></span></div>
       <div id="quick-results"></div>

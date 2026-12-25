@@ -131,7 +131,7 @@ const select = (page, type, id, cid) => page.evaluate(([t, i, c]) => window.__ap
     await until(() => pg.$$eval('#trip-list .ck', e => e.length));
     const first = await pg.$$eval('#trip-list .ck .nm', els => els.slice(0, 5).map(e => e.firstChild.textContent.trim()));
     check('biggest / most-visited cities come first', first[0] === 'Paris', first.join(', '));
-    const fits = await pg.evaluate(() => { const r = document.querySelector('#trip-card').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth; });
+    const fits = await until(() => pg.evaluate(() => { const r = document.querySelector('#trip-card').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth; }), 1500);   // it rises into place first
     check('the dialog fits a 390×844 screen with no sideways scroll', fits);
     if (SHOTS) await pg.screenshot({ path: `${SHOTS}/phone-1-cities.png` });
     // typo-tolerant search

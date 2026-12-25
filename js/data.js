@@ -1,5 +1,5 @@
 // Data loading + geo helpers
-export const DATA = { meta: null, countriesGeo: null, statesGeo: null, major: null };
+export const DATA = { meta: null, countriesGeo: null, statesGeo: null, major: [] };
 const cityCache = new Map();
 let indexPromise = null;
 
@@ -24,11 +24,27 @@ export function loadCountries() {
 }
 /** The map data files three island nations under "Seven seas", so they counted for no continent (tools/build_pages.mjs does the same). */
 export function fixContinents(countries) { for (const [id, cont] of [['MV', 'Asia'], ['MU', 'Africa'], ['SC', 'Africa']]) if (countries[id]) countries[id].cont = cont; }
+/** What the map needs to start: the names, and light country outlines for the first picture (both made by tools/build_light.mjs).
+ *  The map's worker reads the outlines itself; fetching them here first puts them in the browser's cache, and says whether they
+ *  are there at all (if not, the map starts from the detailed borders as it used to). */
 export async function loadCore() {
-  const [meta, major] = await Promise.all([fetchJSON('data/meta.json'), fetchJSON('data/cities_major.json')]);
-  fixContinents(meta.countries);
-  Object.assign(DATA, { meta, major });
+  const [core, world] = await Promise.all([fetchJSON('data/core.json'),
+    fetch(dataURL('world-light.geojson')).then(r => r.ok && r.arrayBuffer()).then(b => b ? dataURL('world-light.geojson') : null).catch(() => null)]);
+  fixContinents(core.countries);
+  const states = {}; for (const [id, name, cid, t] of core.states) states[id] = { cid, name, type: core.types[t] };
+  Object.assign(DATA, { meta: { countries: core.countries, states }, world });
   return DATA;
+}
+/** The rest of the region data (where each one is, its box and its code): only needed once you zoom in or open a region. */
+let detailPromise = null;
+export function loadDetail() {
+  return detailPromise ||= fetchJSON('data/meta.json').then(({ states }) => { for (const id in states) if (DATA.meta.states[id]) Object.assign(DATA.meta.states[id], states[id]); })
+    .catch(e => { detailPromise = null; throw e; });
+}
+/** The 700 biggest cities, on the map from zoom 2. */
+let majorPromise = null;
+export function loadMajor() {
+  return majorPromise ||= fetchJSON('data/cities_major.json').then(m => (DATA.major = m)).catch(e => { majorPromise = null; throw e; });
 }
 /** Absolute URL of a file in data/ (the map's worker needs absolute URLs). */
 export const dataURL = f => new URL('data/' + f, document.baseURI).href;
@@ -56,7 +72,7 @@ export function keepLast(map, key, max, make) {
 /** Global search index of cities with population ≥ 15k: [gid,name,cid,lat,lon,pop,stateName] */
 export function loadCityIndex() {
   // no connection and no saved copy: the 700 biggest cities came with the page
-  if (!indexPromise) indexPromise = fetchJSON('data/cities_index.json').catch(() => { indexPromise = null; return (DATA.majorRows ||= DATA.major.map(r => [...r.slice(0, 6), '']).sort((a, b) => b[5] - a[5])); });
+  if (!indexPromise) indexPromise = fetchJSON('data/cities_index.json').catch(async () => { indexPromise = null; await loadMajor().catch(() => {}); return (DATA.majorRows ||= DATA.major.map(r => [...r.slice(0, 6), '']).sort((a, b) => b[5] - a[5])); });
   return indexPromise;
 }
 

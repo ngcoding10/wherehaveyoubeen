@@ -1,5 +1,5 @@
 // A picture of your map to post: drawn here in the browser, nothing is uploaded. Loaded when someone opens "Share".
-import { DATA, loadCountries, UN195, esc } from './data.js';
+import { DATA, loadCountries, UN195, country, flagURL, esc } from './data.js';
 import { store } from './store.js';
 import { THEMES } from './map.js';
 import { computeStats } from './stats.js';
@@ -81,9 +81,24 @@ function pixelWorld(geo, visited, W) {
   for (const id of visited) { const c = DATA.meta.countries[id]?.label, i = c ? at(c[0], c[1]) : -1; if (i >= 0) been[i] = 1; }   // Malta and Singapore are smaller than a pixel
   return { cols, rows, land, been, at };
 }
+/** Flags as chunky 24 by 18 pictures. Ones that don't load in time are left out: no connection means no flags, not no picture. */
+const FW = 24, FH = 18, flags = new Map();
+function loadFlags(ids) {
+  const one = async id => {
+    if (flags.has(id)) return;
+    const svg = await fetch(flagURL(id), { signal: AbortSignal.timeout?.(4000) }).then(r => r.ok ? r.text() : Promise.reject(new Error(r.status)));
+    const u = URL.createObjectURL(new Blob([svg.replace('<svg ', '<svg width="96" height="72" ')], { type: 'image/svg+xml' }));   // Firefox draws nothing without a size
+    try {
+      const im = new Image(); im.src = u; await im.decode();
+      const c = document.createElement('canvas'); c.width = FW; c.height = FH; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, FW, FH); flags.set(id, c);
+    } finally { URL.revokeObjectURL(u); }
+  };
+  return Promise.race([Promise.allSettled(ids.map(one)), new Promise(r => setTimeout(r, 4000))]);
+}
 export async function drawPicture(kind = 'post') {
   const [W, H] = SIZES[kind], story = kind === 'story';
-  const [geo] = await Promise.all([loadCountries(), loadSprites(), document.fonts?.load(`40px ${PIX}`), document.fonts?.load(`600 40px ${SANS}`)]);
+  const trips = store.visitedCountries().filter(c => country(c) && flagURL(c)).sort((a, b) => country(a).name.localeCompare(country(b).name));
+  const [geo] = await Promise.all([loadCountries(), loadSprites(), loadFlags(trips), document.fonts?.load(`40px ${PIX}`), document.fonts?.load(`600 40px ${SANS}`)]);
   const st = computeStats(), T = THEMES[store.settings.theme] || THEMES.midnight, C = store.settings.colors, dark = !['atlas', 'daylight'].includes(store.settings.theme);
   const ink = dark ? '#eef4ff' : '#1d2433', soft = dark ? '#a9bbd8' : '#4b5768', accent = dark ? '#ffd447' : '#b4442e';
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
@@ -114,17 +129,28 @@ export async function drawPicture(kind = 'post') {
   y += story ? 110 : 62;
   const bits = [[st.cities, 'city', 'cities', C.city], [st.states, 'state', 'states', C.state], [st.lms, 'wonder', 'wonders', C.landmark], [st.conts, 'continent', 'continents', soft]].filter(b => b[0]);
   const parts = bits.map(([v, one, many, color]) => ({ s: `${v} ${v === 1 ? one : many}`, color })), gap = 34, dot = 18;
-  const rowsOf = story && parts.length > 2 ? [parts.slice(0, 2), parts.slice(2)] : [parts];
+  const rowsOf = story && parts.length > 3 ? [parts.slice(0, 2), parts.slice(2)] : [parts];
   for (const row of rowsOf) {
     let px = M, size = story ? 42 : 36, f;
     do { f = `600 ${size}px ${SANS}`; x.font = f; } while (row.reduce((a, p) => a + x.measureText(p.s).width + dot + 12 + gap, -gap) > W - 2 * M && --size > 20);
     for (const p of row) { x.fillStyle = p.color; x.fillRect(px, y - 24, dot, dot); px += dot + 12; px += text(p.s, px, y, f, ink) + gap; }
     y += story ? 66 : 0;
   }
-  // wonders collected, best known first
-  const lms = store.landmarks().map(id => LANDMARK_BY_ID[id]).filter(Boolean).sort((a, b) => a.rank - b.rank), size = story ? 126 : 90, per = Math.floor((W - 2 * M + 12) / (size + 12));
-  const y0 = y + (story ? 20 : 34), foot = H - pad - 48, lines = Math.max(1, Math.floor((foot - 34 - y0 + 20) / (size + 20))), show = lms.slice(0, lines * per);
-  show.forEach((l, i) => x.drawImage(renderSprite(l.sprite, 8), M + (i % per) * (size + 12), y0 + Math.floor(i / per) * (size + 20), size, size));
+  // the wonders they've collected, best known first, and the flags of the countries as big as the space left over allows
+  const lms = store.landmarks().map(id => LANDMARK_BY_ID[id]).filter(Boolean).sort((a, b) => a.rank - b.rank), got = trips.filter(c => flags.has(c));
+  const foot = H - pad - 48, end = foot - 40, full = W - 2 * M, size = story ? 126 : 90;
+  y += story ? 16 : 34;
+  const wonders = (list, top, bottom) => { const per = Math.floor((full + 12) / (size + 12)), lines = Math.max(1, Math.floor((bottom - top + 20) / (size + 20))); list.slice(0, lines * per).forEach((l, i) => x.drawImage(renderSprite(l.sprite, 8), M + (i % per) * (size + 12), top + Math.floor(i / per) * (size + 20), size, size)); };
+  const flagsIn = (left, top, w, h) => {                  // returns the height used; whole multiples of 24 by 18, so every pixel stays square
+    let s = 6, gap, per, lines; do { s--; gap = s * 3 + 2; per = Math.floor((w + gap) / (FW * s + gap)); lines = Math.ceil(got.length / per); } while (s > 2 && lines * (FH * s + gap) - gap > h);
+    lines = Math.min(lines, Math.floor((h + gap) / (FH * s + gap)));
+    got.slice(0, lines * per).forEach((c, i) => x.drawImage(flags.get(c), left + (i % per) * (FW * s + gap), top + Math.floor(i / per) * (FH * s + gap), FW * s, FH * s));
+    return lines * (FH * s + gap) - gap;
+  };
+  if (!got.length) wonders(lms, y, end);
+  else if (story) { const used = flagsIn(M, y, full, end - y - (lms.length ? size + 30 : 0)); if (lms.length) wonders(lms, y + used + 30, end); }
+  else if (lms.length < 6) { wonders(lms, y, end); const left = lms.length ? lms.length * (size + 12) + 18 : 0; flagsIn(M + left, y + 4, full - left, end - y); }   // side by side in the square
+  else wonders(lms, y, end);
   text('Make yours: ' + location.host + location.pathname.replace(/index\.html$|\/$/g, ''), M, foot, `600 30px ${SANS}`, soft);
   // pixel frame
   x.fillStyle = accent; const e = 12; x.fillRect(e * 2, e, W - e * 4, e / 2); x.fillRect(e * 2, H - e * 1.5, W - e * 4, e / 2); x.fillRect(e, e * 2, e / 2, H - e * 4); x.fillRect(W - e * 1.5, e * 2, e / 2, H - e * 4);

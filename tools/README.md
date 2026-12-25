@@ -8,6 +8,7 @@
   assigned to its state/province by testing which border it falls inside.
 - `cities_index.json`: cities with 15k+ people, used for global search.
 - `cities_major.json`: big cities and capitals, shown on the world view.
+- `core.json` and `world-light.geojson`: small copies of `meta.json` and `countries.geojson` that the map starts with (see below).
 
 Set up:
 
@@ -27,7 +28,13 @@ Then rebuild:
 
 ```bash
 python3 tools/build_data.py raw data
+node tools/build_light.mjs
 ```
+
+`build_light.mjs` makes the two files the map starts with: `core.json` (names only) and `world-light.geojson` (country outlines
+simplified to about 20 km). The first picture of the globe needs nothing else. `meta.json`, `countries.geojson` and
+`cities_major.json` follow once the map is up, and the detailed borders take over from zoom 1.8, or straight away on a big screen.
+Run it again whenever `meta.json` or `countries.geojson` changes; `test-save.mjs` fails until you do.
 
 # Checking the app
 

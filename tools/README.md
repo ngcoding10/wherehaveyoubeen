@@ -29,6 +29,30 @@ Then rebuild:
 python3 tools/build_data.py raw data
 ```
 
+# Checking the app
+
+- `node tools/test-save.mjs`: saving, loading, old saves, two tabs, damaged and failed saves, backup, the daily wonder and the
+  map link. No browser needed.
+- `node tools/e2e-app.js`: the same in a real browser at phone and computer size, plus sync against a stand-in account,
+  offline, Quick add and the share picture. It serves the folder itself. `node tools/e2e-app.js daily offline` runs only
+  those parts; `SHOTS=dir` saves screenshots; `WHYB_URL=…` tests a site that is already up.
+
+`fixtures/old-logbook.json` is a logbook with every kind of entry the site has ever saved. **It must stay byte for byte the
+same after being opened.** If a change breaks that test, the change is wrong, not the test. `fixtures/daily-first.json` holds the
+first daily wonders; adding or removing a wonder reshuffles the days, so update it then.
+
+# Names people use that aren't in the data
+
+`python3 tools/build_known_places.py` writes `js/known-places.js`: other names for cities, regions and islands ("Cologne" is
+Köln in GeoNames, Tuscany is ten provinces) that search and Quick add understand. Add names in the script; it stops if a place
+doesn't exist.
+
+# The offline copy
+
+`sw.js` keeps the last version of the app that loaded, and uses it only when the network fails or is very slow, so a new version
+still shows on the next visit. It leaves country pages, guides, wonders pages and other sites alone. How to switch it off for
+everyone is written at the top of the file.
+
 # Checking sign-in, sync and friends end to end
 
 `e2e-emulator.js` drives the site in a headless browser against the Firebase emulators of the

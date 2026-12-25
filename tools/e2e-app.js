@@ -1,0 +1,263 @@
+// Checks the app in a real browser at phone and computer size: saving, loading, old saves, two tabs, failed saves, undo, sync,
+// offline, Quick add, and the daily wonder, share picture and map link. Nothing else has to be running: node tools/e2e-app.js
+//   (needs `npm i playwright`; WHYB_URL tests a site that is already up; SHOTS=dir saves screenshots;
+//    node tools/e2e-app.js daily offline   runs only the parts whose names start with those words)
+const { chromium, devices } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+
+const ROOT = path.join(__dirname, '..'), KEY = 'whyb.logbook.v1', OLD = fs.readFileSync(path.join(__dirname, 'fixtures/old-logbook.json'), 'utf8').trim();
+const PHONE = { ...devices['iPhone 13'], defaultBrowserType: undefined, deviceScaleFactor: 1 }, DESK = { viewport: { width: 1440, height: 900 } };
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', geojson: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2' };
+let failed = 0, total = 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, ms = 15000) { const end = Date.now() + ms; for (;;) { try { const v = await fn(); if (v) return v; } catch { } if (Date.now() > end) return null; await sleep(60); } }
+
+/** This folder as a website, under a sub-path like the real one. */
+function serve(port = 0) {
+  const open = new Set(), srv = http.createServer((q, r) => {
+    let f = path.normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname).replace(/^\/app\//, '/'));
+    if (f.endsWith('/')) f += 'index.html';
+    fs.readFile(path.join(ROOT, f), (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': TYPES[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); r.end(e ? '' : d); });
+  });
+  srv.on('connection', c => { open.add(c); c.on('close', () => open.delete(c)); });
+  return new Promise(res => srv.listen(port, '127.0.0.1', () => res({ port: srv.address().port, stop: () => new Promise(d => { srv.close(d); for (const c of open) c.destroy(); }) })));
+}
+
+// A stand-in for js/core.js: sign-in and one document, kept in the page's localStorage under "cloud". No real account is touched.
+const FAKE_CORE = `
+export const CORE_VERSION = 'fake', normalizeUsername = s => String(s ?? ''), validUsername = () => true, wantsEmulator = () => false;
+export const loadSdkFromCdn = async () => ({});
+const read = () => JSON.parse(localStorage.getItem('cloud') || 'null');
+export function createCore() {
+  const log = window.__cloud = { calls: [], down: false, delay: 0, watchers: new Set(), push() { for (const w of this.watchers) w(snap()); } };
+  const snap = () => { const d = read(); return { exists: () => !!d, data: () => d, metadata: { hasPendingWrites: false } }; };
+  const gone = () => Object.assign(new Error('offline'), { code: 'unavailable' });
+  const F = {
+    doc: (db, ...p) => p.join('/'), serverTimestamp: () => 0, collection: () => '', query: () => '', where: () => '', limit: () => '', orderBy: () => '',
+    getDocs: async () => ({ docs: [], forEach() {}, empty: true }),
+    async getDoc(ref) { if (!ref.startsWith('whyb_users')) return { exists: () => false, data: () => null }; log.calls.push('read'); await new Promise(r => setTimeout(r, log.delay)); if (log.down) throw gone(); return snap(); },
+    async setDoc(ref, d) { if (!ref.startsWith('whyb_users')) return; log.calls.push('write'); if (log.down) throw gone(); localStorage.setItem('cloud', JSON.stringify(d)); },
+    onSnapshot(ref, cb) { if (typeof ref !== 'string' || !ref.startsWith('whyb_users')) return () => {}; log.watchers.add(cb); setTimeout(() => cb(snap())); return () => log.watchers.delete(cb); },
+  };
+  const user = { uid: 'u1', name: 'Test', email: '', photo: '' };
+  const none = async () => null, account = new Proxy({}, { get: () => none });
+  return new Proxy({ db: {}, F, A: {}, user, embedded: false, account, onUser(cb) { cb(user); return () => {}; }, call: none }, { get: (t, k) => k in t ? t[k] : k === 'then' ? undefined : none });
+}`;
+
+const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
+
+(async () => {
+  const site = process.env.WHYB_URL ? null : await serve(), BASE = (process.env.WHYB_URL || `http://127.0.0.1:${site.port}/app`).replace(/\/?$/, '/');
+  const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined;
+  const browser = await chromium.launch({ proxy });
+
+  /** One visitor. seed: what is in their browser already. cloud: sign them in to the stand-in. */
+  async function visitor(t, { dev = PHONE, seed = {}, cloud = false, sw = 'block' } = {}) {
+    const c = await browser.newContext({ ...dev, serviceWorkers: sw, acceptDownloads: true });
+    if (sw === 'block') {
+      await c.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, r => r.request().url().startsWith(BASE) ? r.continue() : r.abort());   // no tiles, no flags, no real backend
+      if (cloud) await c.route('**/js/core.js', r => r.fulfill({ contentType: 'text/javascript', body: FAKE_CORE }));
+      await c.route('**/js/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: `export const firebaseConfig = ${cloud ? '{}' : 'null'};\nexport const appCheckSiteKey = null;\n` }));
+    }
+    if (cloud) seed = { 'whyb.signedin.v1': '1', ...seed };
+    await c.addInitScript(s => { if (localStorage.getItem('seeded')) return; localStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, seed);
+    const v = { c, errs: [] };
+    v.open = async (q = '', { start = true } = {}) => {
+      const p = await c.newPage(); p.on('pageerror', e => v.errs.push(e.message)); p.on('dialog', d => d.accept());
+      p.on('console', m => { if (m.type() === 'error' && !/Failed to load|net::|WebGL|tile|glyph|AJAX|Failed to fetch/i.test(m.text())) v.errs.push(m.text().slice(0, 200)); });
+      await p.goto(BASE + q); if (start) await v.start(p); return p;
+    };
+    v.start = async p => {
+      await p.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 });
+      await p.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); });
+      await p.waitForSelector('#boot.done', { state: 'attached', timeout: 20000 });
+    };
+    v.saved = p => p.evaluate(k => localStorage.getItem(k), KEY);
+    v.items = async p => Object.keys(JSON.parse(await v.saved(p) || '{"items":{}}').items).sort();
+    v.shot = async (p, n) => { if (shots) { await sleep(700); await p.screenshot({ path: path.join(shots, n + '.png') }); } };
+    v.end = async () => { t.check('no errors in the page', !v.errs.length, v.errs.join(' | ')); await c.close(); };
+    return v;
+  }
+  const pick = async (p, q) => { await p.fill('#search', q); await p.waitForSelector('.sr-item'); await p.locator('.sr-item').first().dispatchEvent('mousedown'); };
+  const store = (p, f, a) => p.evaluate(`(async () => { const { store } = await import(new URL('./js/store.js', location.href).href); return (${f})(store, ${JSON.stringify(a ?? null)}); })()`);
+  const wide = p => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+  tests['visit: add places, close, come back'] = async t => {
+    const v = await visitor(t); let p = await v.open('', { start: false });
+    await p.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 }); await p.tap('#landing-go'); await p.waitForSelector('#boot.done', { state: 'attached' });
+    t.check('opening the map doesn\'t bring up the keyboard', await p.evaluate(() => !document.activeElement.matches('input, textarea')));
+    await pick(p, 'peru'); await p.waitForSelector('.p-title h2');
+    t.check('picking a country moves the map to it', await until(() => p.evaluate(() => { const c = window.__app.map.map.getCenter(); return Math.abs(c.lng + 75) < 8 && Math.abs(c.lat + 9) < 9; })));
+    await p.evaluate(() => window.__app.ui.setSheet('half')); await p.locator('#been-btn, .maplibregl-popup [data-act=toggle]').first().click();
+    t.check('one tap marks it', (await until(async () => (await v.items(p)).includes('c:PE'))));
+    await p.close(); p = await v.open();
+    t.check('it is still there on the next visit', (await v.items(p)).includes('c:PE') && /1\s*country/i.test(await p.textContent('#sheet-peek')), await p.textContent('#sheet-peek'));
+    t.check('nothing sticks out sideways', await wide(p));
+    await v.end();
+  };
+  tests['old save: opened, used and reloaded'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open();
+    t.check('opening it changes nothing', await v.saved(p) === OLD);
+    for (const tab of ['logbook', 'passport', 'landmarks', 'stats', 'explore']) { await p.evaluate(x => { window.__app.ui.setTab(x); window.__app.ui.setSheet('full'); }, tab); await sleep(150); }
+    await p.evaluate(() => window.__app.ui.setSheet('peek')); await p.evaluate(() => window.__app.ui.openDaily()); await p.waitForSelector('#daily'); await p.tap('#g-close');
+    await p.evaluate(() => window.__app.ui.openShare()); await p.waitForSelector('#share-pic img');
+    t.check('every tab, the daily wonder and the picture leave it byte for byte the same', await v.saved(p) === OLD);
+    await p.reload(); await v.start(p); t.check('and so does a reload', await v.saved(p) === OLD);
+    await store(p, 's => s.set("c:IT", {})'); const now = JSON.parse(await v.saved(p)), was = JSON.parse(OLD); delete now.items['c:IT']; now.updated = was.updated;
+    t.check('adding one place adds one place', JSON.stringify(now) === JSON.stringify(was));
+    await v.end();
+  };
+  tests['tabs: two open at once'] = async t => {
+    const v = await visitor(t, { dev: DESK }); const [a, b] = await Promise.all([v.open(), v.open()]);
+    await store(a, 's => s.set("c:FR", {})'); await store(b, 's => s.set("c:JP", {})'); await store(a, 's => s.set("c:IT", {})');
+    t.check('both tabs\' places are saved', (await v.items(a)).join() === 'c:FR,c:IT,c:JP', (await v.items(a)).join());
+    t.check('and each tab shows them', await until(async () => /3/.test(await b.textContent('#ribbon')) && /3/.test(await a.textContent('#ribbon'))));
+    await v.end();
+  };
+  tests['failed save: said out loud'] = async t => {
+    const v = await visitor(t); const p = await v.open();
+    await p.evaluate(() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    await store(p, 's => s.set("c:FR", {})'); t.check('a banner says it isn\'t saved', await until(() => p.isVisible('#save-alert'), 3000)); await v.shot(p, 'save-failed');
+    await p.evaluate(() => { Storage.prototype.setItem = window.realSet; }); await store(p, 's => s.set("c:JP", {})');
+    t.check('it goes away once saving works, and nothing was lost', !(await p.isVisible('#save-alert')) && (await v.items(p)).join() === 'c:FR,c:JP');
+    await v.end();
+  };
+  tests['damaged save: pieced together'] = async t => {
+    const cut = OLD.slice(0, 700), v = await visitor(t, { seed: { [KEY]: cut } }); const p = await v.open();
+    t.check('it says what it could read', /\d+ places/.test(await p.textContent('#save-alert')) && await p.isVisible('#save-alert'));
+    await store(p, 's => s.set("c:IT", {})');
+    t.check('the readable places are kept, and so is the damaged text', (await v.items(p)).includes('c:JP') && await p.evaluate(() => localStorage.getItem('whyb.logbook.damaged')) === cut);
+    await v.end();
+  };
+  tests['backup: export, reset, undo, import'] = async t => {
+    const v = await visitor(t, { dev: DESK, seed: { [KEY]: OLD } }); const p = await v.open(), n = (await v.items(p)).length;
+    await p.click('#theme-btn, [aria-label*="ettings"]').catch(() => p.evaluate(() => window.__app.ui.openTheme()));
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]); const f = await dl.path();
+    t.check('the backup file holds the whole logbook', JSON.stringify(JSON.parse(fs.readFileSync(f, 'utf8')).logbook) === OLD);
+    await p.click('#clear-btn'); t.check('reset empties it', (await v.items(p)).length === 0);
+    await p.locator('#toast [data-undo]').dispatchEvent('click'); t.check('undo brings it all back', (await v.items(p)).length === n);
+    await p.locator('#clear-btn').dispatchEvent('click'); await p.setInputFiles('#import-file', { name: 'b.json', mimeType: 'application/json', buffer: fs.readFileSync(f) });
+    t.check('so does importing the file', await until(async () => (await v.items(p)).length === n - 0) !== null, `${(await v.items(p)).length} of ${n}`);
+    await v.end();
+  };
+  tests['notes and dates: saved as you type'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open('?c=PE'); await p.waitForSelector('#f-note');
+    await p.focus('#f-note'); await p.keyboard.type('Ceviche by the sea'); await store(p, 's => s.merge({ items: { "c:NO": { t: 1, m: 1 } }, removed: {} })');
+    t.check('another device syncing doesn\'t wipe the box', await p.inputValue('#f-note') === 'Ceviche by the sea');
+    await sleep(900); await p.close(); p = await v.open('?c=PE'); await p.waitForSelector('#f-note');
+    t.check('the note is there without tapping away first', await p.inputValue('#f-note') === 'Ceviche by the sea' && JSON.parse(await v.saved(p)).items['c:PE'].note === 'Ceviche by the sea');
+    await p.fill('#f-date', '2023-08'); await p.locator('#f-date').blur(); t.check('the month too', await until(async () => JSON.parse(await v.saved(p)).items['c:PE'].d === '2023-08'));
+    await v.end();
+  };
+  tests['quick add: lists and phone layout'] = async t => {
+    const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.fill('#quick-text', 'Paris, Rome\nCrete\nSeville, Spain\nCologne'); await p.tap('#quick-find');
+    await until(async () => /matched/.test(await p.textContent('#quick-status'))); await v.shot(p, 'quick-add');
+    const box = await p.locator('.qr').first().boundingBox(), foot = await p.locator('#quick-foot').boundingBox();
+    t.check('the matches can be seen above the buttons', box && foot && box.y + box.height <= foot.y + 1, JSON.stringify([box, foot]));
+    await p.tap('#quick-add'); await until(() => v.saved(p)); const it = JSON.parse(await v.saved(p)).items, names = Object.values(it).map(x => x.n).filter(Boolean);
+    t.check('a list with commas is one place each, and the right ones', ['Paris', 'Rome', 'Köln'].every(n => names.includes(n)) && !it['c:CO'] && it['c:ES'] && it['c:GR'], names.join() + ' ' + Object.keys(it).join());
+    await v.end();
+  };
+  tests['back button: closes a sheet'] = async t => {
+    const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.keyboard.press('Escape');
+    t.check('Escape (Back on Android) closes it and leaves the map', !(await p.isVisible('#quick-sheet')) && await p.isVisible('#quick-fab')); await v.end();
+  };
+  tests['daily: a whole game on a phone'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open('?daily'); await p.waitForSelector('#daily');
+    const lm = await p.evaluate(() => { const g = window.__app.ui.game; return { id: g.lm.id, cc: g.lm.cc, name: g.lm.name, day: g.s.day }; }), country = c => p.evaluate(async c => (await import(new URL('./js/data.js', location.href).href)).country(c).name, c);
+    t.check('the link opens the game, not the landing page', await p.isVisible('#daily') && !p.url().includes('daily'));
+    t.check('nothing gives the answer away', !(await p.textContent('#daily')).includes(lm.name) && await p.evaluate(() => window.__app.map.map.getLayoutProperty('landmarks', 'visibility') === 'none'));
+    // tap the globe
+    await until(() => p.evaluate(() => !window.__app.map._flight && window.__app.map.map.queryRenderedFeatures({ layers: ['countries-fill'] }).length > 10));
+    const at = await p.evaluate(() => { const m = window.__app.map.map, q = m.project([17, 27]); return [q.x, q.y]; });
+    await p.touchscreen.tap(at[0], at[1]); const go = await until(() => p.isVisible('#g-go'), 6000);
+    t.check('tapping a country on the globe offers it as a guess', go && /Guess Libya/i.test(await p.textContent('#g-go')), go ? await p.textContent('#g-go') : 'no button'); await v.shot(p, 'daily-tap');
+    const wrong = ['LY', 'BR', 'NZ', 'IS'].filter(c => c !== lm.cc).slice(0, 2);
+    for (const c of wrong) { await pick(p, await country(c)); await p.tap('#g-go'); }
+    t.check('wrong guesses are listed with how far and which way', await p.locator('.g-tries li').count() === 2 && /km/.test(await p.textContent('.g-tries')));
+    t.check('its name comes as a hint after two', (await p.textContent('#daily')).includes(lm.name));
+    await p.reload(); await v.start(p); await p.tap('#daily-btn'); await p.waitForSelector('#daily'); t.check('a reload keeps the guesses', await p.locator('.g-tries li').count() === 2);
+    await pick(p, await country(lm.cc)); await p.tap('#g-go'); await p.waitForSelector('#g-share'); await v.shot(p, 'daily-done');
+    const s = await p.evaluate(() => JSON.parse(localStorage.getItem('whyb.daily.v1')));
+    t.check('the right country ends it, with a streak of one', s.done === 1 && s.streak === 1 && s.guesses.length === 3, JSON.stringify(s));
+    await p.evaluate(() => { navigator.share = async d => { window.sent = d.text; }; }); await p.tap('#g-share');
+    const text = await until(() => p.evaluate(() => window.sent)); t.check('Share sends squares and a link, not the answer', /^Daily Wonder \d+: 3\/6/.test(text || '') && !text.includes(lm.name) && /\?daily$/.test(text), text);
+    t.check('playing leaves the logbook alone', await v.saved(p) === OLD);
+    await p.tap('#g-more'); await until(async () => /PRACTICE/.test(await p.textContent('#daily'))); await p.tap('#g-close');
+    t.check('closing brings the map and the panel back', !(await p.$('#daily')) && await p.isVisible('#panel') && await p.evaluate(() => window.__app.map.map.getLayoutProperty('landmarks', 'visibility') !== 'none'));
+    await v.end();
+  };
+  tests['daily: on a computer'] = async t => {
+    const v = await visitor(t, { dev: DESK }); const p = await v.open(); await p.click('#daily-btn'); await p.waitForSelector('#daily'); await p.fill('#search', 'dubai'); await sleep(500);
+    t.check('while playing, the search box only finds countries', !/Dubai/.test(await p.textContent('#search-results')));
+    await p.fill('#search', 'uk'); await p.waitForSelector('.sr-item'); t.check('short names work', /United Kingdom/.test(await p.locator('.sr-item').first().textContent()));
+    await p.keyboard.press('Enter'); await p.waitForSelector('#g-go'); await v.shot(p, 'daily-desk'); t.check('picking one doesn\'t guess it yet', !(await p.locator('.g-tries li').count())); await p.keyboard.press('Enter'); t.check('it can be played with the keyboard alone', await until(async () => await p.locator('.g-tries li').count() === 1));
+    await p.keyboard.press('Escape'); t.check('Escape closes it', await until(async () => !(await p.$('#daily'))));
+    await v.end();
+  };
+  tests['share: the picture'] = async t => {
+    const v = await visitor(t, { seed: { [KEY]: OLD } }); const p = await v.open(); await p.evaluate(() => { window.__app.ui.setTab('stats'); window.__app.ui.setSheet('full'); }); await p.tap('#st-share'); await p.waitForSelector('#share-pic img'); await v.shot(p, 'share');
+    const size = () => p.evaluate(async () => { const i = document.querySelector('#share-pic img'); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] === 0x3b && d[k + 1] === 0x82 && d[k + 2] === 0xf6) n++; return [c.width, c.height, n]; });
+    const a = await size(); t.check('a square picture with the visited countries coloured in', a[0] === 1080 && a[1] === 1080 && a[2] > 1500, a.join());
+    await p.tap('[data-shape=story]'); const b = await until(async () => { const s = await size(); return s[1] === 1920 && s; }); t.check('and a tall one for stories', b && b[2] > 1500);
+    await p.evaluate(() => { navigator.canShare = () => true; navigator.share = async d => { window.sent = d.files?.[0] ? [d.files[0].type, d.files[0].size] : d.text; }; }); await p.tap('#share-go');
+    const f = await until(() => p.evaluate(() => window.sent)); t.check('Share hands the phone a PNG', f?.[0] === 'image/png' && f[1] > 10000, String(f));
+    await p.evaluate(() => { window.sent = null; }); await p.tap('#share-link'); const link = await until(() => p.evaluate(() => window.sent)); t.check('the link button sends a map link', /#m=1\./.test(link || ''), link);
+    t.check('nothing sticks out sideways', await wide(p)); await v.end();
+  };
+  tests['map link: opened by someone else'] = async t => {
+    const v = await visitor(t); let p = await v.open('#m=1.FRITJP..NZ-.4-9-3'); await p.waitForSelector('#map-link'); await v.shot(p, 'link-new');
+    t.check('someone new sees the map and a way to start their own', /3 countries/.test(await p.textContent('#map-link')) && /Make my own/.test(await p.textContent('#g-main')));
+    t.check('looking saves nothing', !(await v.items(p)).length);
+    await p.tap('#g-main'); t.check('which opens Quick add', await p.isVisible('#quick-sheet')); await p.close();
+    const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open('#m=1.FRITJP..NZ-.4-9-3'); await p.waitForSelector('#map-link'); await w.shot(p, 'link-both');
+    const text = (await p.textContent('.g-key')).replace(/\s+/g, ' '); t.check('with places of your own it says what you share', /2 ?both of you.*1 ?only them.*4 ?only you/.test(text), text);
+    t.check('and what you both want to see', /want to go to New Zealand/.test(await p.textContent('#map-link')));
+    t.check('looking saves nothing here either', await w.saved(p) === OLD);
+    await p.tap('[data-c=IT]'); t.check('a tap puts one on the wishlist', await until(async () => (await w.items(p)).includes('w:c:IT')));
+    await p.tap('#g-close'); t.check('closing gives you your own map and a clean address', !(await p.$('#map-link')) && !p.url().includes('#m='));
+    await p.evaluate(() => { location.hash = 'm=1.<img src=x onerror=alert(1)>'; }); await sleep(300); t.check('a broken link does nothing', !(await p.$('#map-link')));
+    await w.end(); await v.end();
+  };
+  tests['sync: with a stand-in account'] = async t => {
+    const cloudBook = { items: { 'c:KE': { t: 5, m: 5 }, 'c:PE': { t: 5, m: 9e12, note: 'from the laptop' } }, removed: {}, home: null, updated: 5 };
+    const v = await visitor(t, { cloud: true, seed: { [KEY]: OLD, cloud: JSON.stringify({ book: JSON.stringify(cloudBook) }) } }); const p = await v.open();
+    const cloud = () => p.evaluate(() => JSON.parse(JSON.parse(localStorage.getItem('cloud')).book)), calls = () => p.evaluate(() => window.__cloud.calls.join());
+    t.check('it reads the account before it writes to it', await until(async () => (await calls()).startsWith('read,write')), await calls());
+    let c = await cloud(); t.check('both sets of places end up in both', c.items['c:KE'] && c.items['c:JP'] && c.items['c:PE'].note === 'from the laptop' && (await v.items(p)).includes('c:KE'));
+    // the connection drops, a laptop saves something, then this phone comes back
+    await p.evaluate(() => { window.__cloud.down = true; window.dispatchEvent(new Event('offline')); window.__cloud.calls.length = 0; }); await store(p, 's => s.set("c:CL", {})'); await sleep(1500);
+    c = await cloud(); c.items['c:EG'] = { t: 7, m: 7 }; await p.evaluate(b => { localStorage.setItem('cloud', JSON.stringify({ book: JSON.stringify(b) })); window.__cloud.down = false; window.dispatchEvent(new Event('online')); }, c);
+    t.check('after a break in the connection nothing from either side is lost', await until(async () => { const b = await cloud(); return b.items['c:EG'] && b.items['c:CL']; }, 6000) && (await v.items(p)).includes('c:EG'), await calls());
+    await p.evaluate(() => { localStorage.setItem('cloud', JSON.stringify({ book: '{"items":{"c:F' })); window.__cloud.calls.length = 0; window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); }); await sleep(600); await store(p, 's => s.set("c:MA", {})'); await sleep(1600);
+    t.check('an account copy that can\'t be read is never written over', !(await calls()).includes('write') && await p.evaluate(() => JSON.parse(localStorage.getItem('cloud')).book) === '{"items":{"c:F', await calls());
+    await v.end();
+  };
+  if (site) tests['offline: opens and saves with no connection'] = async t => {
+    let srv = await serve(); const url = `http://127.0.0.1:${srv.port}/app/`;
+    const b = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }), c = await b.newContext(PHONE), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
+    const start = async () => { await p.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 }); await p.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); }); await p.waitForSelector('#boot.done', { state: 'attached' }); };
+    try {
+      await p.goto(url); await start(); await store(p, 's => s.set("c:FR", {})');
+      t.check('the first visit saves a copy of the app', await until(() => p.evaluate(async () => { const k = (await (await caches.open('whyb-app-1')).keys()).map(r => r.url); return ['js/daily.js', 'js/share.js', 'js/maplink.js', 'js/send.js', 'data/countries.geojson', 'js/landmark-sprites.js'].every(f => k.some(u => u.endsWith(f))); }), 30000));
+      await sleep(400); await srv.stop(); const t0 = Date.now(); await p.goto(url); await start();
+      t.check('it opens with the server gone', (await p.textContent('#sheet-peek')).includes('1'), `${Date.now() - t0} ms`);
+      await store(p, 's => s.set("c:JP", {})'); await p.reload(); await start(); t.check('and keeps what you add', await p.evaluate(k => Object.keys(JSON.parse(localStorage.getItem(k)).items).join(), KEY) === 'c:FR,c:JP');
+      await p.evaluate(() => window.__app.ui.openDaily()); t.check('the daily wonder works too', await until(() => p.isVisible('#daily'))); await p.evaluate(() => { window.__app.ui.game.close(); window.__app.ui.openShare(); }); t.check('and the picture', await until(() => p.isVisible('#share-pic img')));
+      srv = await serve(srv.port); await p.goto(url); await start(); t.check('back online it carries on as before', !errs.length, errs.join());
+    } finally { await b.close(); await srv.stop().catch(() => {}); }
+  };
+
+  // a few at a time: each is its own visitor with its own storage
+  const queue = Object.entries(tests).filter(([n]) => !only.length || only.some(o => n.startsWith(o))), t0 = Date.now();
+  await Promise.all(Array.from({ length: Math.min(4, Math.max(1, require('os').cpus().length)) }, async () => {
+    for (let job; (job = queue.shift());) {
+      const [name, run] = job, out = [`\n— ${name}`], t = { check(what, ok, detail = '') { total++; if (!ok) failed++; out.push(`${ok ? 'PASS' : 'FAIL'}  ${what}${!ok && detail ? '  — ' + detail : ''}`); } };
+      try { await run(t); } catch (e) { t.check('finished', false, e.message.split('\n').slice(0, 3).join(' ')); }
+      console.log(out.join('\n'));
+    }
+  }));
+  await browser.close(); await site?.stop();
+  console.log(`\n${total - failed}/${total} passed in ${Math.round((Date.now() - t0) / 1000)} s`);
+  process.exit(failed ? 1 : 0);
+})();

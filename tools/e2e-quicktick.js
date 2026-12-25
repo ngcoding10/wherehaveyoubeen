@@ -60,7 +60,9 @@ const idle = page => until(() => page.evaluate(() => !window.__app.ui._tickPendi
     const card = id => `.dex-card[data-key="l:${id}"]`;
     const dim = await page.$eval(card('eiffel'), el => getComputedStyle(el.querySelector('canvas')).filter);
     check('an unticked wonder shows its real sprite, dimmed (not a black silhouette)', /grayscale/.test(dim) && !/brightness\(0\)/.test(dim), dim);
-    const painted = await page.$eval(card('eiffel') + ' canvas', c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && (d[i] !== d[i + 1] || d[i + 1] !== d[i + 2])) n++; return n; });
+    // sprites are drawn as they come into view (469 at once held the phone up), so look at one that is on screen
+    await page.locator(card('eiffel')).scrollIntoViewIfNeeded();
+    const painted = await until(async () => { const n = await page.$eval(card('eiffel') + ' canvas', c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && (d[i] !== d[i + 1] || d[i + 1] !== d[i + 2])) n++; return n; }); return n > 50 && n; }, 3000) || 0;
     check('…the sprite itself is drawn in colour underneath', painted > 50, painted + ' coloured pixels');
     if (SHOTS) { await page.evaluate(() => { document.querySelector('#panel-body').scrollTop = 0; }); await page.screenshot({ path: `${SHOTS}/phone-wonders-before.png` }); }
 

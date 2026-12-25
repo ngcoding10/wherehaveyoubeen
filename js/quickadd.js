@@ -3,13 +3,13 @@
 // looked up on OpenStreetMap's free Nominatim geocoder (no API key) and snapped to our places.
 import { DATA, loadStates, loadCountries, loadCityIndex, loadCountryCities, fold, haversine, countryAt, stateAt, country, stateMeta } from './data.js';
 import { allLandmarks } from './landmarks.js';
+import { KNOWN } from './known-places.js';
 import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, misspellingOf } from './typo.js';
 
 const ALIASES = {
   'nyc': 'new york city', 'new york': 'new york city', 'ny': 'new york city', 'manhattan': 'new york city',
-  'la': 'los angeles', 'sf': 'san francisco', 'san fran': 'san francisco', 'dc': 'washington', 'washington dc': 'washington',
-  'washington d.c.': 'washington', 'vegas': 'las vegas', 'bombay': 'mumbai', 'peking': 'beijing', 'saigon': 'ho chi minh city',
-  'st petersburg': 'saint petersburg', 'st. petersburg': 'saint petersburg', 'kiev': 'kyiv', 'cdmx': 'mexico city',
+  'la': 'los angeles', 'sf': 'san francisco', 'san fran': 'san francisco', 'vegas': 'las vegas', 'bombay': 'mumbai', 'peking': 'beijing', 'saigon': 'ho chi minh city',
+  'st petersburg': 'saint petersburg', 'st. petersburg': 'saint petersburg', 'cdmx': 'mexico city',
   'rio': 'rio de janeiro', 'philly': 'philadelphia', 'nola': 'new orleans', 'calcutta': 'kolkata', 'madras': 'chennai',
   'uk': 'united kingdom', 'great britain': 'united kingdom', 'britain': 'united kingdom', 'england': 'united kingdom',
   'scotland': 'united kingdom', 'wales': 'united kingdom', 'northern ireland': 'united kingdom',
@@ -21,6 +21,11 @@ const ALIASES = {
   'east timor': 'timor-leste', 'vatican': 'vatican', 'vatican city': 'vatican', 'macedonia': 'north macedonia',
 };
 const TYPE_ICON = { country: '🏳️', state: '🗺️', city: '📍', landmark: '🏛️' };
+
+const SURE = 60;
+/** Good enough to log without asking? A loose spelling guess isn't: "Crete" is not Cereté, Colombia. */
+export { countryOf as countryCode };
+export const isSure = c => !!c && c.score >= SURE && (!c.typo || (c.fit && (c.type !== 'city' || c.pop >= 2e5)));
 
 /** Split raw text into queries. Commas separate places, except when the part after a comma
  *  narrows down the place before it: "Paris, Texas" or "Kyoto, Japan" (only if such a place exists there). */
@@ -47,8 +52,11 @@ function narrows(byName, place, region) {
   const n = norm(place);
   const rows = [...(byName.get(n) || []), ...(byName.get(n + ' city') || [])];
   if (rows.some(r => qualMatch(region, r[2], r[6]))) return true;
-  if (allLandmarks().some(l => fold(l.name) === n && qualMatch(region, l.cc, ''))) return true;
-  return (stateIdx.get(n) || []).some(sid => qualMatch(region, DATA.meta.states[sid].cid, ''));
+  // A landmark or a region is only narrowed down by what it is really in. Another region of the same country is the next
+  // place on the list: "Texas, Florida" and "Madrid, Barcelona" are two places each, "Georgia, USA" is one.
+  const lastCid = countryOf(last), lastIsCountry = !!lastCid && !stateIdx.has(raw(last));
+  if (allLandmarks().some(l => fold(l.name) === n && (l.cc === lastCid || (!lastIsCountry && fold(stateMeta(l.sid)?.name) === raw(last))))) return true;
+  return !!lastCid && (stateIdx.get(n) || []).some(sid => DATA.meta.states[sid].cid === lastCid);
 }
 
 let countryIdx = null, stateIdx = null;
@@ -71,10 +79,11 @@ function isRegion(s) { indexes(); return !!countryOf(s) || stateIdx.has(raw(s));
 // a qualifier only binds if the first part isn't itself a country/state and the qualifier is a country/state
 function qualifies(place, region) { return !!place && !!region; }
 
-let cityIdxCache = null;
+let cityIdxCache = null, cityIdxRows = null;
 async function cityIndex() {
-  if (cityIdxCache) return cityIdxCache;
   const rows = await loadCityIndex();
+  if (cityIdxRows === rows) return cityIdxCache;
+  cityIdxRows = rows;
   const byName = new Map();
   for (const r of rows) { const k = fold(r[1]); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(r); }
   return (cityIdxCache = byName);
@@ -93,18 +102,34 @@ function qualMatch(qual, cid, stateName) {
   });
 }
 
+/** The places a well-known name stands for ("Cologne", "Tuscany"), from the checked list in known-places.js. */
+export async function known(text) {
+  const entry = KNOWN[raw(text)]; if (!entry) return [];
+  const out = [];
+  for (const [i, code] of entry.split('|').entries()) {
+    const [cid, a, b] = code.split(':'), score = 97 - i;
+    if (!a) { out.push({ type: 'country', id: cid, label: country(cid).name, sub: `“${text}” isn’t on this map by itself, so this logs the country`, cid, score, broad: true }); continue; }
+    if (a === 's') { out.push({ type: 'state', id: b, label: stateMeta(b).name, sub: `${stateMeta(b).type || 'Region'}, ${country(cid).name}`, cid, score }); continue; }
+    const d = await loadCountryCities(cid).catch(() => null), c = d?.cities.find(x => x[0] === +a); if (!c) continue;
+    out.push({ type: 'city', id: c[0], label: c[1], sub: [c[5] >= 0 ? d.states[c[5]][1] : '', country(cid).name].filter(Boolean).join(', '), cid, lat: c[2], lon: c[3], pop: c[4], score });
+  }
+  return out;
+}
+
 /** Local candidates for one query, best first. */
 export async function resolveLocal({ text, qual }) {
   indexes();
   const q = norm(text);
-  const cands = [];
+  const cands = qual ? [] : await known(text);
   const cid = countryIdx.get(q) || (raw(text).length > 2 ? countryIdx.get(raw(text)) : null);
   if (cid && !qual) cands.push({ type: 'country', id: cid, label: country(cid).name, sub: country(cid).cont, cid, score: 100 });
   for (const l of allLandmarks()) {
     const n = fold(l.name);
     if (n === q || (q.length >= 4 && (n.startsWith(q + ' ') || n.startsWith(q))) || (q.length >= 6 && n.includes(q))) {
       if (qual && !qualMatch(qual, l.cc, '')) continue;
-      cands.push({ type: 'landmark', id: l.id, label: l.name, sub: country(l.cc)?.name || '', cid: l.cc, score: n === q ? 96 : n.startsWith(q) ? 78 : 66 });
+      // "Yellowstone" means Yellowstone (Old Faithful), but "Rouen" doesn't mean Rouen Cathedral: a sight that only starts
+      // like what was typed is offered, never chosen
+      cands.push({ type: 'landmark', id: l.id, label: l.name, sub: country(l.cc)?.name || '', cid: l.cc, score: n === q ? 96 : l.sight ? 40 : n.startsWith(q) ? 78 : 45 });
     }
   }
   for (const sid of new Set([...(stateIdx.get(q) || []), ...(stateIdx.get(raw(text)) || [])])) {
@@ -112,6 +137,7 @@ export async function resolveLocal({ text, qual }) {
     if (!qualMatch(qual, s.cid, s.name)) continue;
     cands.push({ type: 'state', id: sid, label: s.name, sub: `${s.type || 'Region'}, ${country(s.cid)?.name}`, cid: s.cid, score: 89.5 });
   }
+  const regions = [...cands];
   const byName = await cityIndex();
   const names = [q];
   if (!q.endsWith(' city')) names.push(q + ' city');
@@ -122,7 +148,12 @@ export async function resolveLocal({ text, qual }) {
     cands.push({ type: 'city', id: gid, label: name, sub: [sname, country(ccid)?.name].filter(Boolean).join(', '), cid: ccid,
       lat, lon, pop, score: (n === q ? 60 : 55) + Math.log10(pop + 1) * 5 });
   }
-  if (!cands.length) cands.push(...await misspelled(text, q, qual));
+  // A region named after its city ("Pisa", "Chiang Mai"), or sharing the name of a big one ("Manchester" is also a parish in
+  // Jamaica): people mean the city, and logging it lights up its region anyway. American states stay first ("Washington").
+  for (const c of cands) if (c.type === 'city') for (const r of regions) {
+    if (r.type === 'state' && r.cid !== 'US' && r.score === 89.5 && ((r.cid === c.cid && fold(c.sub).startsWith(fold(r.label)) && c.pop >= 3e4) || c.pop >= 3e5)) r.score = c.score - 4;
+  }
+  if (!cands.some(c => c.score >= SURE)) cands.push(...await misspelled(text, q, qual));
   cands.sort((a, b) => b.score - a.score);
   const seen = new Set();
   return cands.filter(c => { const k = c.type + c.id; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
@@ -138,17 +169,17 @@ async function misspelled(text, q, qual) {
   const out = [], opts = { limit: 12, minScore: 0.6 };
   const ok = name => misspellingOf(q, name) || misspellingOf(text, name);
   if (!qual) for (const { item: [id, c], score } of fuzzyCountries().search(q, opts)) {
-    if (ok(c.name) || ok(c.long)) out.push({ type: 'country', id, label: c.name, sub: c.cont, cid: id, score: 95 * score, typo: true });
+    if (ok(c.name) || ok(c.long)) out.push({ type: 'country', id, label: c.name, sub: c.cont, cid: id, score: 95 * score, typo: true, fit: q.length >= 5 });
   }
   for (const { item: l, score } of fuzzyLandmarks().search(q, opts)) {
-    if (ok(l.name) && qualMatch(qual, l.cc, '')) out.push({ type: 'landmark', id: l.id, label: l.name, sub: country(l.cc)?.name || '', cid: l.cc, score: 90 * score, typo: true });
+    if (ok(l.name) && qualMatch(qual, l.cc, '')) out.push({ type: 'landmark', id: l.id, label: l.name, sub: country(l.cc)?.name || '', cid: l.cc, score: 90 * score, typo: true, fit: q.length >= 5 });
   }
   for (const { item: [sid, s], score } of fuzzyStates().search(q, opts)) {
-    if (ok(s.name) && qualMatch(qual, s.cid, s.name)) out.push({ type: 'state', id: sid, label: s.name, sub: `${s.type || 'Region'}, ${country(s.cid)?.name}`, cid: s.cid, score: 80 * score, typo: true });
+    if (ok(s.name) && qualMatch(qual, s.cid, s.name)) out.push({ type: 'state', id: sid, label: s.name, sub: `${s.type || 'Region'}, ${country(s.cid)?.name}`, cid: s.cid, score: 80 * score, typo: true, fit: q.length >= 5 });
   }
   for (const { item: r, score } of (await fuzzyCities()).search(q, { ...opts, limit: 30 })) {
     const [gid, name, ccid, lat, lon, pop, sname] = r;
-    if (ok(name) && qualMatch(qual, ccid, sname)) out.push({ type: 'city', id: gid, label: name, sub: [sname, country(ccid)?.name].filter(Boolean).join(', '), cid: ccid, lat, lon, pop, score: (55 + Math.log10(pop + 1) * 5) * score, typo: true });
+    if (ok(name) && qualMatch(qual, ccid, sname)) out.push({ type: 'city', id: gid, label: name, sub: [sname, country(ccid)?.name].filter(Boolean).join(', '), cid: ccid, lat, lon, pop, score: (55 + Math.log10(pop + 1) * 5) * score, typo: true, fit: q.length >= 5 });
   }
   return out;
 }

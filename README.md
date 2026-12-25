@@ -46,12 +46,21 @@ landmarks along the way.
   ambiguous.
 - **Search** across countries, states, cities and wonders. Press `/` to jump to it.
   Every search box forgives typos: "madird" still finds Madrid, "frnace" finds France.
+- **Daily wonder:** one pixel wonder a day, the same for everyone. Name its country in six guesses by tapping the
+  globe or typing. Each guess says how far off it is and which way to go. It keeps a streak, shares a result without
+  the answer, and has practice rounds. `?daily` opens it directly.
+- **Share your map:** a picture for a post (1080×1080) or a story (1080×1920), drawn in the browser, or a link that
+  carries your countries, wishlist countries and totals. Whoever opens the link sees both maps side by side. No account
+  needed, nothing is uploaded, and notes, dates and home are never in it.
+- **Works offline** after the first visit (`sw.js`), for when you're on a plane or have no data abroad.
 - **4 map styles:** Midnight, Atlas (vintage paper), Arcade (neon 8-bit) and Daylight.
 - **Saving:**
   - Without an account, everything saves in your browser automatically.
   - With **Sign in with Google**, your logbook, home base and settings sync to your
     account live, across devices.
-  - You can also export or import a JSON backup.
+  - You can also export or import a JSON backup. Importing only adds places. Reset has an Undo.
+  - Two open tabs share one logbook, a warning shows if the browser refuses to save, and a damaged save is pieced
+    together and kept word for word under `whyb.logbook.damaged`.
 
 ## Run it
 
@@ -63,6 +72,15 @@ python3 -m http.server 8000
 
 Then open http://localhost:8000. Opening `index.html` directly from disk won't work,
 because browsers block loading the data files that way.
+
+### Test it
+
+```bash
+node tools/test-save.mjs    # saving, loading, old saves and the rules of each feature: no browser, under a second
+node tools/e2e-app.js       # the same in a real browser at phone and computer size, about a minute (needs playwright)
+```
+
+More in [tools/README.md](tools/README.md).
 
 ### Publish it on GitHub Pages
 

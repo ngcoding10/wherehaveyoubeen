@@ -23,7 +23,8 @@
   <div class="strip" id="strip"></div>
 </div>
 <script type="module">
-  import { renderSprite, renderIcon } from '../js/sprites.js';
+  import { renderSprite, renderIcon, loadSprites } from '../js/sprites.js';
+  await loadSprites();
   const qs = new URLSearchParams(location.search);
   document.getElementById('globe').src = qs.get('globe') || '';
   const st = document.getElementById('stars').getContext('2d');

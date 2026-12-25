@@ -39,14 +39,21 @@ export async function fetchJSON(url) {
 /** Full city list for a country: {id, states:[[sid,name]], cities:[[gid,name,lat,lon,pop,stateIdx,flag]]} */
 export function loadCountryCities(cid) {
   if (!DATA.meta.countries[cid]?.ncities) return Promise.resolve({ id: cid, states: [], cities: [] });
-  if (!cityCache.has(cid)) cityCache.set(cid, fetchJSON(`data/cities/${cid}.json`).catch(e => { cityCache.delete(cid); throw e; }));
-  return cityCache.get(cid);
+  return keepLast(cityCache, cid, 4, () => fetchJSON(`data/cities/${cid}.json`).catch(e => { cityCache.delete(cid); throw e; }));
 }
-export function loadedCountryIds() { return [...cityCache.keys()]; }
+/** A small cache that lets go of whatever was used longest ago. Town lists run to 25,000 rows, so browsing the map used to
+ *  add up to hundreds of megabytes on a long visit. The browser keeps the files, so going back to a country stays quick. */
+export function keepLast(map, key, max, make) {
+  const v = map.has(key) ? map.get(key) : make();
+  map.delete(key); map.set(key, v);
+  while (map.size > max) map.delete(map.keys().next().value);
+  return v;
+}
 
 /** Global search index of cities with population ≥ 15k: [gid,name,cid,lat,lon,pop,stateName] */
 export function loadCityIndex() {
-  if (!indexPromise) indexPromise = fetchJSON('data/cities_index.json');
+  // no connection and no saved copy: the 700 biggest cities came with the page
+  if (!indexPromise) indexPromise = fetchJSON('data/cities_index.json').catch(() => { indexPromise = null; return (DATA.majorRows ||= DATA.major.map(r => [...r.slice(0, 6), '']).sort((a, b) => b[5] - a[5])); });
   return indexPromise;
 }
 
@@ -67,7 +74,21 @@ export function flagHTML(cid, cls = 'flag') {
              : `<span class="${cls} flag-none">🏳️</span>`;
 }
 
-export function fold(s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+const LETTERS = { ø: 'o', ł: 'l', đ: 'd', ð: 'd', ı: 'i', ß: 'ss', æ: 'ae', œ: 'oe', þ: 'th', '’': "'", '‘': "'", 'ʻ': "'" };   // the ones that don't come apart into a letter and an accent
+/** Lower case without accents, for comparing names. */
+export function fold(s) {
+  if (!s) return '';
+  if (!/[^\x00-\x7f]/.test(s)) return s.toLowerCase();
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[øłđðıßæœþ’‘ʻ]/g, c => LETTERS[c]);
+}
+
+const foldedLists = new WeakMap();
+/** fold() of every name in a list, worked out once per list: search compares 37,000 names on each letter typed. */
+export function foldedNames(list, nameOf) {
+  let f = foldedLists.get(list);
+  if (!f || f.length !== list.length) foldedLists.set(list, f = list.map(x => fold(nameOf(x))));
+  return f;
+}
 
 export function haversine(lat1, lon1, lat2, lon2) {
   const R = 6371, toR = Math.PI / 180;

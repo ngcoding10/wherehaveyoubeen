@@ -146,8 +146,7 @@ export function resumeSync() {
  */
 export async function deleteMyCloudData() {
   if (!core || !cloud.user) throw new Error('Sign in first');
-  paused = true; clearTimeout(saveTimer);
-  if (unsubDoc) { unsubDoc(); unsubDoc = null; }
+  paused = true; disconnect();
   fire('pause'); // friends stop listening and publishing, so nothing is written back while deleting
   try {
     await pushing?.catch(() => {});
@@ -164,50 +163,98 @@ export async function deleteMyCloudData() {
 
 async function onUser(user) {
   if (paused && user) return;
+  disconnect();
   cloud.user = user ? { uid: user.uid, name: user.name, email: user.email, photo: user.photo } : null;
   cloud.off = !!user && syncOffFor(user.uid);
   lsSet(localStorage, SIGNED_IN_KEY, user ? '1' : '0');
   lsSet(sessionStorage, REDIRECT_KEY, null);
   cloud.dispatchEvent(new CustomEvent('user', { detail: cloud.user }));
-  if (unsubDoc) { unsubDoc(); unsubDoc = null; }
-  clearTimeout(saveTimer);
   if (!user) { setStatus('local'); return; }
   if (cloud.off) { setStatus('off'); return; } // nothing is read or written until they turn sync back on
+  await connect();
+}
+
+// The cloud copy is one document that every save replaces, so nothing may be written before that copy has been read and
+// merged in: `loaded` is true only while that holds. Going offline or losing the connection sets it back to false, and
+// the next save starts with a read again. Otherwise a phone that was offline would erase what a laptop saved meanwhile.
+let session = 0;        // goes up on every sign-in, sign-out and pause: anything still running from before is ignored
+let loaded = false, connecting = false, retryTimer = null, retryWait = 0;
+let unsent = true;      // something here may not be in the cloud copy yet (a page starts out not knowing)
+
+function disconnect() {
+  session++; loaded = connecting = false; retryWait = 0; unsent = true;
+  if (unsubDoc) { unsubDoc(); unsubDoc = null; }
+  clearTimeout(saveTimer); clearTimeout(retryTimer); saveTimer = null;
+}
+const canSync = () => !!core && !!cloud.user && !paused && !cloud.off;
+
+/** Read the cloud copy, merge it in, upload the result and listen for changes from other devices. */
+async function connect() {
+  if (connecting || !canSync()) return;
+  const mine = session, { db, F } = core, ref = F.doc(db, 'whyb_users', cloud.user.uid);
+  connecting = true; loaded = false; clearTimeout(retryTimer);
   setStatus('connecting');
-  const { db, F } = core;
-  const ref = F.doc(db, 'whyb_users', user.uid);
   try {
     const snap = await F.getDoc(ref);
-    if (cloud.user?.uid !== user.uid) return; // signed out (or switched) while loading
-    if (snap.exists()) {
+    if (mine !== session) return; // signed out (or switched) while loading
+    if (!snap.exists()) unsent = true;
+    else {
       const remote = parse(snap.data());
-      applyingRemote = true; store.merge(remote.book); applyingRemote = false;
+      takeRemote(remote.book);
       if (remote.settings) mergeSettings(remote.settings);
     }
-    await push(); // upload the merged result (also creates the doc on first sign-in)
-    if (cloud.user?.uid !== user.uid || paused) return;
-    unsubDoc = F.onSnapshot(ref, s => {
-      if (s.metadata.hasPendingWrites || !s.exists()) return;
-      const remote = parse(s.data());
-      applyingRemote = true; store.merge(remote.book); applyingRemote = false;
-      if (cloud.status !== 'error') setStatus('synced');
-    }, err => setStatus('error', syncError(err)));
-  } catch (e) {
-    console.warn(e);
-    setStatus('error', syncError(e));
-  }
+    loaded = true;
+    if (unsent || store.ahead) await push(); // upload the merged result (also creates the doc on first sign-in)
+    else setStatus('synced');
+    retryWait = 0;
+  } catch (e) { if (mine === session) fail(e); }
+  if (mine !== session) return;
+  connecting = false;
+  if (!loaded) return;
+  unsubDoc?.();
+  unsubDoc = F.onSnapshot(ref, s => {
+    if (mine !== session || s.metadata.hasPendingWrites || !s.exists()) return;
+    let remote; try { remote = parse(s.data()); } catch (e) { return fail(e); }
+    takeRemote(remote.book);
+    if (store.ahead) schedulePush(); // another device saved without having seen everything that is here
+    else if (cloud.status !== 'error' && !saveTimer) setStatus('synced');
+  }, err => { if (mine === session) { loaded = false; fail(err); } });
 }
+function takeRemote(book) { applyingRemote = true; try { store.merge(book); } finally { applyingRemote = false; } }
+
+/** Say what went wrong, and try again by itself when it was the connection. */
+function fail(e) {
+  console.warn(e);
+  if (['unavailable', 'deadline-exceeded', 'aborted', 'internal'].includes(e?.code)) {
+    loaded = false;
+    clearTimeout(retryTimer);
+    retryWait = Math.min(300e3, retryWait * 2 || 15e3);
+    retryTimer = setTimeout(connect, retryWait);
+  }
+  setStatus('error', syncError(e));
+}
+const OFFLINE = () => Object.assign(new Error('offline'), { code: 'unavailable' });
+window.addEventListener('offline', () => { loaded = false; });
+window.addEventListener('online', () => { if (canSync()) { retryWait = 0; connect(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (saveTimer) { clearTimeout(saveTimer); saveNow(); } }   // don't leave a change waiting on a page that may never come back
+  else if (canSync() && !loaded && navigator.onLine !== false) connect();
+});
 
 function syncError(e) {
   if (e?.code === 'too-big') return e.message;
+  if (e?.code === 'unreadable') return 'The copy in your account couldn’t be read, so it has been left as it is. Your logbook is safe in this browser.';
   if (e?.code === 'permission-denied') return 'The server refused to save your logbook. Try signing out and back in.';
   if (e?.code === 'unavailable') return 'You seem to be offline. Your logbook is safe in this browser.';
   return e?.message || String(e);
 }
 
 function parse(d) {
-  try { return { book: JSON.parse(d.book || 'null'), settings: d.settings ? JSON.parse(d.settings) : null }; }
-  catch { return { book: null }; }
+  let book, settings = null;
+  try { book = JSON.parse(d.book || 'null'); }
+  catch { throw Object.assign(new Error('unreadable'), { code: 'unreadable' }); }   // never save over a copy we couldn't read
+  try { settings = d.settings ? JSON.parse(d.settings) : null; } catch { /* only colours and switches */ }
+  return { book, settings };
 }
 function mergeSettings(s) {
   // only adopt cloud colours/theme if this browser never customised them
@@ -215,7 +262,9 @@ function mergeSettings(s) {
 }
 
 function push() {
-  if (!core || !cloud.user || paused || cloud.off) return Promise.resolve();
+  if (!canSync()) return Promise.resolve();
+  if (navigator.onLine === false) return Promise.reject(OFFLINE());   // a save made offline would wait in line and later replace newer ones
+  if (!loaded) return connect();
   const { db, F } = core, uid = cloud.user.uid;
   const book = JSON.stringify(store.snapshot());
   let settings = JSON.stringify(store.settings);
@@ -226,17 +275,19 @@ function push() {
     return Promise.reject(e);
   }
   setStatus('saving');
+  unsent = false;
   pushing = F.setDoc(F.doc(db, 'whyb_users', uid), {
     book, settings, name: (cloud.user.name || '').slice(0, 200), updatedAt: F.serverTimestamp(),
-  }).then(() => { if (cloud.user?.uid === uid) setStatus('synced'); });
+  }).then(() => { if (cloud.user?.uid === uid) setStatus('synced'); }, e => { unsent = true; throw e; });
   return pushing;
 }
 
 function schedulePush() {
-  if (!cloud.user || applyingRemote || paused || cloud.off) return;
-  clearTimeout(saveTimer);
+  if (applyingRemote || !canSync()) return;
+  clearTimeout(saveTimer); unsent = true;
   if (cloud.status !== 'error') setStatus('saving');
-  saveTimer = setTimeout(() => push().catch(e => { console.warn(e); setStatus('error', syncError(e)); }), 1200);
+  saveTimer = setTimeout(saveNow, 1200);
 }
+function saveNow() { saveTimer = null; push().catch(fail); }
 store.addEventListener('change', schedulePush);
 store.addEventListener('settings', schedulePush);

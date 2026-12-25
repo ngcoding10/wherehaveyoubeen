@@ -6,7 +6,7 @@ import { createFuzzyIndex, foldText, editDistance, wordScore } from './fuzzy.js'
 import { DATA, loadCityIndex } from './data.js';
 import { allLandmarks } from './landmarks.js';
 
-let countries = null, states = null, landmarks = null, cities = null, landmarksN = 0;
+let countries = null, states = null, landmarks = null, cities = null, citiesOf = null, landmarksN = 0;
 
 /** Items are [id, country] pairs from DATA.meta.countries. */
 export function fuzzyCountries() {
@@ -23,7 +23,9 @@ export function fuzzyLandmarks() {
 }
 /** The global city list (every city of 15,000+ people); items are its rows [gid, name, cid, lat, lon, pop, stateName]. Bigger cities first. */
 export async function fuzzyCities() {
-  return cities ||= createFuzzyIndex(await loadCityIndex(), r => r[1], { weight: r => r[5] || 0 });
+  const list = await loadCityIndex();   // a short list while offline
+  if (citiesOf !== list) { cities = createFuzzyIndex(list, r => r[1], { weight: r => r[5] || 0 }); citiesOf = list; }
+  return cities;
 }
 
 const perList = new WeakMap();

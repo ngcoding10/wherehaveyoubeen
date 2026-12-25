@@ -22,12 +22,13 @@ import { spawnSync } from 'node:child_process';
 import { PAGE_IDS, UN195, NAMES, SLUGS, slugify, loadMeta, landNeighbours, haversine } from './country-list.mjs';
 import { LANDMARKS, CATEGORIES } from '../js/landmarks.js';
 import { NOT_TOWNS, NOT_AN_END, REGION_NAMES, BORDER_NOTES } from './place-fixes.mjs';
-import { SPRITES, SWAPS, PALETTE, OUTLINE, normalize, ICONS } from '../js/sprites.js';
+import { SPRITES, SWAPS, PALETTE, OUTLINE, normalize, ICONS, loadSprites } from '../js/sprites.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = 'https://ngcoding10.github.io/wherehaveyoubeen/';
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
+await loadSprites();
 const meta = loadMeta(ROOT);
 const geo = JSON.parse(readFileSync(join(ROOT, 'data/countries.geojson'), 'utf8'));
 geo.features = geo.features.filter(f => f.geometry);

@@ -1,4 +1,3 @@
-import { LANDMARK_SPRITES } from './landmark-sprites.js';
 // 8-bit landmark sprites. Each sprite is 16x16, one char per pixel ('.' = transparent).
 // A 1px tinted outline is added automatically at render time (sprite becomes 18x18).
 export const PALETTE = {
@@ -1009,7 +1008,17 @@ export const SWAPS = {
 };
 
 // every landmark has its own sprite (keyed by landmark id); the classic ones above keep their names
-for (const [k, v] of Object.entries(LANDMARK_SPRITES)) if (!SPRITES[k]) SPRITES[k] = v;
+// They are 140 KB, and nothing on the first screen shows one, so they come once the map is up.
+let sprites = null, spritesIn = false;
+export function loadSprites() {
+  return sprites ||= import('./landmark-sprites.js').then(m => {
+    for (const [k, v] of Object.entries(m.LANDMARK_SPRITES)) if (!SPRITES[k]) SPRITES[k] = v;
+    spritesIn = true;
+  }).catch(e => { sprites = null; throw e; });
+}
+/** Can this one be drawn yet? */
+export const spriteReady = key => spritesIn || !!SPRITES[key.split('|')[0]];
+export const SPRITE_SIZE = 18;   // 16 pixels and an outline
 
 const cache = new Map();
 /** Render sprite to a canvas with outline, scaled by `scale` (nearest-neighbour). */

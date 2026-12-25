@@ -1,15 +1,17 @@
 // Everything outside the map canvas: panels, popups, search, passport, stats, settings, account.
 import { store, DEFAULT_SETTINGS } from './store.js';
-import { loadStates, loadCountries, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc } from './data.js';
+import { loadStates, loadCountries, DATA, UN195, country, stateMeta, loadCountryCities, loadCityIndex, flagHTML, fold, haversine, countryAt, stateAt, fmtPop, esc, keepLast, foldedNames } from './data.js';
 import { LANDMARKS, LANDMARK_BY_ID, CATEGORIES, SIGHTS, lmById, isWonder, catName, cityLandmarks, countryLandmarks, loadSights, sightsLoaded } from './landmarks.js';
-import { renderSprite, renderIcon } from './sprites.js';
-import { THEMES, worldZoom } from './map.js';
+import { renderSprite, renderIcon, loadSprites, spriteReady, SPRITE_SIZE } from './sprites.js';
+import { THEMES } from './map.js';
 import { cloud, signIn, signOutUser, deleteMyCloudData, resumeSync, prepareSignIn, EMBEDDED } from './cloud.js';
 import { computeStats, CONTINENTS } from './stats.js';
 import { FriendsUI } from './friends-ui.js';
 import { social } from './social.js';
 import { ICON } from './icons.js';
-import { parse as parseQuick, resolveLocal, resolveOnline, candLabel } from './quickadd.js';
+import { wireBackup, backupHint, wireHint } from './backup.js';
+import { parse as parseQuick, resolveLocal, resolveOnline, candLabel, isSure, known, countryCode } from './quickadd.js';
+import { today, GUESSES } from './daily-state.js';
 import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, fuzzyIn, looselyIn } from './typo.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -27,7 +29,6 @@ export class UI {
     this.sel = null;
     this.lmFilter = 'all';
     this.cityLookup = new Map();
-    this.stateLmCache = new Map();
     this.friendsUI = new FriendsUI(this);
   }
 
@@ -43,7 +44,7 @@ export class UI {
     this.renderRibbon();
     this.renderLegend();
     this.renderPanel();
-    store.addEventListener('change', e => this.onStoreChange(e.detail.keys));
+    store.addEventListener('change', e => this.onStoreChange(e.detail.keys, e.detail.minor));
     store.addEventListener('settings', e => this.onSettings(e.detail.path));
     cloud.addEventListener('user', () => { this.renderAccountBtn(); if (!$('#account-sheet').hidden) this.renderAccount(); });
     cloud.addEventListener('status', e => {
@@ -54,6 +55,9 @@ export class UI {
       else if (status === 'error' && msg && cloud.user && msg !== this._syncErr) { this._syncErr = msg; this.toast('☁️ Sync problem: ' + esc(msg), 9000); }
     });
     cloud.addEventListener('ready', () => { if (!$('#account-sheet').hidden) this.renderAccount(); });
+    // leaving the page (or locking the phone) mid-sentence keeps the note
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.saveNote?.(); }, true);
+    window.addEventListener('pagehide', () => this.saveNote?.());
     this.renderAccountBtn();
     if (store.home) this.map.setMarker('home', [store.home.lon, store.home.lat], 'Home: ' + store.home.label);
   }
@@ -117,7 +121,11 @@ export class UI {
     const m = this.map.map;
     $('#zoom-in').onclick = () => m.zoomIn();
     $('#zoom-out').onclick = () => m.zoomOut();
-    $('#reset-view').onclick = () => m.flyTo({ center: [10, 25], zoom: worldZoom(store.settings.projection, this.map.container), speed: 1.6 });
+    $('#reset-view').onclick = () => this.map.worldView();
+    $('#daily-btn').onclick = () => this.openDaily();
+    this.refreshDaily();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.refreshDaily(); });   // a new day may have started
+    window.addEventListener('hashchange', () => { if (/^#m=/.test(location.hash)) this.openMapLink(); });
     $('#locate').onclick = () => this.locate();
     const lmBtn = $('#toggle-lm');
     const syncLm = () => { const on = store.settings.showLandmarks !== false; lmBtn.classList.toggle('off', !on); lmBtn.setAttribute('aria-pressed', on); lmBtn.title = on ? 'Hide wonders' : 'Show wonders'; };
@@ -144,7 +152,7 @@ export class UI {
   }
   wireMap() {
     const M = this.map;
-    M.addEventListener('select', e => { const d = e.detail; this.select(d.type, d.id, { lngLat: d.lngLat, props: d.props }); });
+    M.addEventListener('select', e => { const d = e.detail; const mode = this.game || this.mapLink; if (mode) return mode.tap(d); this.select(d.type, d.id, { lngLat: d.lngLat, props: d.props }); });
     M.addEventListener('blank', () => { M.closePopup(); });
     M.addEventListener('marker', e => { if (e.detail.kind === 'home') this.homePopup(); else this.locate(true); });
     const tip = $('#hover-tip');
@@ -170,7 +178,7 @@ export class UI {
     const p = $('#panel'), head = $('#panel-head');
     this.sheetState = 'peek';
     const order = ['peek', 'half', 'full'];
-    $('#panel-grip').onclick = () => this.setSheet(order[(order.indexOf(this.sheetState) + 1) % 3]);
+    $('#panel-grip').onclick = $('#sheet-peek').onclick = () => this.setSheet(order[(order.indexOf(this.sheetState) + 1) % 3]);
     // drag the header (grip / stats / tabs) to resize, like Apple Maps
     let drag = null;
     head.addEventListener('pointerdown', e => {
@@ -218,13 +226,15 @@ export class UI {
     document.body.classList.toggle('sheet-half', state === 'half');
     $('#panel-grip').setAttribute('aria-label', state === 'full' ? 'Collapse panel' : 'Expand panel');
     if (!this.isPhone()) return;
+    if (this.game || this.mapLink) return (this.game || this.mapLink).layout();   // their card is in the sheet's place
     const h = Math.round(this.sheetHeight(state === 'full' ? 'half' : state));
     document.documentElement.style.setProperty('--sheet-h', h + 'px');
     this.map.setBottomPad(h + 10);
   }
 
   // ───────────────────────── store events ─────────────────────────
-  onStoreChange(keys) {
+  onStoreChange(keys, minor) {
+    if (minor) return;                                 // a date or note, saved while it is typed: nothing on screen changes
     // the map and ribbon redraw once for a run of quick taps (a map repaint is the slow part on a phone)
     clearTimeout(this._mapT);
     const redraw = () => {
@@ -258,18 +268,26 @@ export class UI {
     try { info = await this.describe(type, id, props); } catch (e) { console.warn(e); return; }
     if (!info) return;
     this.sel.info = info;
-    if (fly) this.flyToSel();
     const at = lngLat || info.lngLat;
-    const phone = window.innerWidth <= 820;
-    if (phone) { this.map.closePopup(); if (this.tab !== 'explore') { this.setTab('explore'); } if (this.sheetState !== 'full') this.setSheet('half'); }
+    const phone = this.isPhone();
+    // the sheet first, then the flight: a full sheet would hide the place, and moving it later would cut the flight short
+    if (phone) { this.map.closePopup(); if (fly || this.sheetState !== 'full') this.setSheet('half'); }
+    if (fly) this.flyToSel();
+    if (phone) { if (this.tab !== 'explore') return this.setTab('explore'); }
     else if (!noPopup && at) this.map.showPopup(at, this.popupHTML(), el => this.wirePopup(el));
     if (this.tab !== 'explore' && fly) this.setTab('explore');
     else if (this.tab === 'explore') this.renderPanel(true);
   }
+  /** Leave the selected place: back to the whole world and the start page of the panel. */
+  deselect() {
+    this.sel = null; this.map.setSelection(null); this.map.closePopup();
+    this.map.worldView();
+    this.renderPanel(true);
+  }
   flyToSel() {
     const { type, info } = this.sel;
-    if (type === 'country') this.map.fitBBox(info.meta.bbox);
-    else if (type === 'state') this.map.fitBBox(info.meta.bbox, { maxZoom: 7.5 });
+    if (type === 'country') this.map.fitBBox(info.meta.bbox, { label: info.meta.label });
+    else if (type === 'state') this.map.fitBBox(info.meta.bbox, { maxZoom: 7.5, label: info.meta.label });
     else this.map.flyTo(info.lngLat[0], info.lngLat[1], type === 'landmark' ? 9 : 9.5);
   }
   refreshPopup() {
@@ -316,25 +334,30 @@ export class UI {
     const stored = store.get('ci:' + gid);
     const cid = cidHint || stored?.c;
     if (cid) {
-      const map = await this.countryCityMap(cid);
-      if (map.has(gid)) return map.get(gid);
+      const map = await this.countryCityMap(cid).catch(() => null);   // offline, and this country was never opened
+      if (map?.has(gid)) return map.get(gid);
     }
     if (stored) return { id: gid, n: stored.n, cid: stored.c, sid: stored.s, lat: stored.lat, lon: stored.lon, p: stored.p };
     const idx = await loadCityIndex();
     const row = idx.find(r => r[0] === gid);
-    if (row) { const map = await this.countryCityMap(row[2]); return map.get(gid); }
-    return null;
+    if (!row) return null;
+    const map = await this.countryCityMap(row[2]).catch(() => null);
+    if (map?.has(gid)) return map.get(gid);
+    const [, n, c, lat, lon, p, region] = row;
+    return { id: gid, n, cid: c, lat, lon, p, sid: (region && Object.keys(DATA.meta.states).find(s => stateMeta(s).cid === c && stateMeta(s).name === region)) || '' };
   }
   async countryCityMap(cid) {
-    if (this.cityLookup.has(cid)) return this.cityLookup.get(cid);
-    const d = await loadCountryCities(cid);
-    const map = new Map();
-    for (const [gid, n, lat, lon, p, si, flag] of d.cities) map.set(gid, { id: gid, n, lat, lon, p, cid, sid: si >= 0 ? d.states[si][0] : '', cap: flag === 2 });
-    this.cityLookup.set(cid, map);
-    return map;
+    return keepLast(this.cityLookup, cid, 4, async () => {
+      try {
+        const d = await loadCountryCities(cid), map = new Map();
+        for (const [gid, n, lat, lon, p, si, flag] of d.cities) map.set(gid, { id: gid, n, lat, lon, p, cid, sid: si >= 0 ? d.states[si][0] : '', cap: flag === 2 });
+        return map;
+      } catch (e) { this.cityLookup.delete(cid); throw e; }
+    });
   }
 
   toggle(info) {
+    this.saveNote?.();
     if (store.isImpliedOnly(info.key)) {
       const what = info.key.startsWith('c:') ? 'cities, states or wonders' : 'cities';
       this.toast(`${esc(info.name)} is lit up because you've logged ${what} in it. Remove those to clear it.`, 4200);
@@ -462,6 +485,21 @@ export class UI {
     const i = k.indexOf(':'), t = k.slice(0, i), id = k.slice(i + 1), v = store.get(k) || {};
     return (t === 'c' ? country(id)?.name : t === 's' ? stateMeta(id)?.name : t === 'ci' ? v.n : lmById(id)?.name || v.n) || id;
   }
+  /** Things that are only fetched when someone wants them. */
+  async lazy(load, what) { try { return await load(); } catch (e) { console.warn(e); this.toast(`Couldn’t open ${what}. Check your connection and try again.`, 4000); } }
+  openDaily(opts) { return this.lazy(async () => (await import('./daily.js')).openDaily(this, opts), 'the daily wonder'); }
+  openShare() { return this.lazy(async () => (await import('./share.js')).openShare(this), 'the share page'); }
+  openMapLink() { return this.lazy(async () => (await import('./maplink.js')).openMapLink(this), 'that map'); }
+  /** Call fn when Back is pressed on Android (or Escape). Returns how to stop listening, or null where the browser can't say. */
+  onBack(fn) { try { const w = new CloseWatcher(); w.onclose = fn; return () => w.destroy(); } catch { return null; } }
+  leaveCompare() { this.mapLink?.close(); if (this.map.compare) this.friendsUI.exitCompare(); }
+  /** The chip on the map: today's puzzle, with a dot until it is played. */
+  refreshDaily() {
+    const s = today(), b = $('#daily-btn');
+    b.classList.toggle('new', !s.done);
+    b.setAttribute('aria-label', s.done ? `Daily wonder, done today. ${s.streak} day streak` : 'Play the daily wonder');
+    $('#daily-streak').textContent = s.streak ? `${s.streak}` : '';
+  }
   toggleWish(info) {
     const on = store.toggleWish(info.key, info.data);
     this.toast(on ? `☆ <b>${esc(info.name)}</b> added to your wishlist` : `Removed ${esc(info.name)} from your wishlist`);
@@ -515,36 +553,67 @@ export class UI {
   renderPanel(resetScroll) {
     const body = $('#panel-body');
     const scroll = resetScroll ? 0 : body.scrollTop;
+    const typing = this.noteFocus();
+    this.saveNote?.();                                 // what has been typed so far, before the box is drawn again
     if (this.tab === 'friends') this.friendsUI.render(body);
     else ({ explore: this.renderExplore, logbook: this.renderLogbook, passport: this.renderPassport, landmarks: this.renderLandmarks, stats: this.renderStats })[this.tab].call(this, body);
     paintSprites(body);
+    if (typing?.key === this.sel?.info?.key) typing?.restore();
     body.scrollTop = scroll;
+  }
+  /** If a date or note is being typed, how to put the cursor back after the panel is redrawn (a sync can arrive mid-word). */
+  noteFocus() {
+    const el = document.activeElement; if (!['f-date', 'f-note'].includes(el?.id)) return null;
+    const { id } = el, a = id === 'f-note' ? el.selectionStart : null, b = id === 'f-note' ? el.selectionEnd : null;
+    return { key: el.dataset.key, restore: () => { const n = $('#' + id); if (!n) return; n.focus({ preventScroll: true }); if (a != null) n.setSelectionRange(a, b); } };
+  }
+  /** Dates and notes save as they are typed. Waiting for the box to lose focus lost them whenever the page was closed first. */
+  wireNote(key) {
+    const date = $('#f-date'), note = $('#f-note'), dirty = {};
+    date.dataset.key = note.dataset.key = key;
+    let t;
+    this.saveNote = () => {
+      clearTimeout(t);
+      const todo = { ...dirty };
+      delete dirty.d; delete dirty.note;
+      if (Object.keys(todo).length && store.isVisited(key)) store.annotate(key, todo);
+    };
+    const later = () => { clearTimeout(t); t = setTimeout(this.saveNote, 500); };
+    note.oninput = () => { dirty.note = note.value; later(); };
+    note.onchange = this.saveNote;
+    date.oninput = date.onchange = () => {
+      const d = date.type === 'month' ? date.value : readMonth(date.value);
+      $('#f-date-err').hidden = d != null;
+      if (d == null) return;                           // half typed, or not a month: keep the last good one
+      dirty.d = d; later();
+    };
   }
 
   // ---- explore ----
   renderExplore(body) {
+    this.saveNote = null;
     if (!this.sel?.info) return this.renderWelcome(body);
     const { type, info } = this.sel;
     const on = store.isVisited(info.key);
     const C = store.settings.colors;
     const col = { country: C.country, state: C.state, city: C.city, landmark: C.landmark }[type];
-    const crumbs = [];
-    if (type !== 'country') crumbs.push(`<a data-go="country:${info.cid}">${esc(country(info.cid)?.name)}</a>`);
-    if ((type === 'city' || type === 'landmark') && info.sid) crumbs.push(`<a data-go="state:${info.sid}">${esc(stateMeta(info.sid)?.name)}</a>`);
-    if (type === 'landmark' && info.city) crumbs.push(`<a data-go="city:${info.city.id}:${info.cid}">${esc(info.city.n)}</a>`);
+    const crumbs = [`<button data-go="world">World</button>`];
+    if (type !== 'country') crumbs.push(`<button data-go="country:${info.cid}">${esc(country(info.cid)?.name)}</button>`);
+    if ((type === 'city' || type === 'landmark') && info.sid) crumbs.push(`<button data-go="state:${info.sid}">${esc(stateMeta(info.sid)?.name)}</button>`);
+    if (type === 'landmark' && info.city) crumbs.push(`<button data-go="city:${info.city.id}:${info.cid}">${esc(info.city.n)}</button>`);
     const head = type === 'landmark'
       ? `<div class="p-title"><canvas data-sprite="${info.lm.sprite}" data-scale="6"></canvas><h2>${esc(info.name)}</h2></div>`
       : `<div class="p-title">${flagHTML(info.cid)}<h2>${esc(info.name)}</h2></div>`;
     const item = store.get(info.key) || {};
     body.innerHTML = `${head}
-      <div class="crumbs">${crumbs.join(' › ') || esc(info.sub)}${crumbs.length ? ' · ' + esc(type === 'landmark' ? catName(info.lm) : type === 'state' ? (info.meta.type || 'Region') : 'City') : ''}</div>
+      <div class="crumbs">${crumbs.join('<i>›</i>')}<span>${esc(type === 'landmark' ? catName(info.lm) : type === 'state' ? (info.meta.type || 'Region') : type === 'country' ? info.sub : 'City')}</span></div>
       ${type === 'landmark' ? `<p class="blurb">${esc(info.lm.blurb)}</p>` : ''}
       <div class="kv" id="kv"></div>
       <button class="pix-btn been ${on ? 'on' : ''}" style="--btn-on:${col}" id="been-btn"><span class="box">${on ? '✓' : ''}</span>${on ? (type === 'landmark' ? 'COLLECTED' : 'BEEN HERE') : 'I’VE BEEN HERE'}</button>
-      ${on ? `<label class="field"><span>When (optional)</span><input type="month" id="f-date" value="${esc(item.d || '')}"></label>
+      ${on ? `<label class="field"><span>When (optional)</span><input type="month" id="f-date" placeholder="2024-03" value="${esc(item.d || '')}"><small class="field-err" id="f-date-err" role="status" hidden>Use a month and a year, like 2024-03.</small></label>
              <label class="field"><span>Notes</span><textarea id="f-note" placeholder="Best meal, who you went with, what you'd do again…">${esc(item.note || '')}</textarea></label>` : ''}
       <div id="explore-extra"></div>`;
-    $$('[data-go]', body).forEach(a => a.onclick = () => { const [t, i, c] = a.dataset.go.split(':'); this.select(t, i, { fly: true, props: { cid: c } }); });
+    $$('[data-go]', body).forEach(a => a.onclick = () => { const [t, i, c] = a.dataset.go.split(':'); if (t === 'world') this.deselect(); else this.select(t, i, { fly: true, props: { cid: c } }); });
     $('#been-btn').onclick = () => this.toggle(info);
     if (!on || store.isWished(info.key)) {
       const wb = document.createElement('button');
@@ -553,8 +622,7 @@ export class UI {
       wb.onclick = () => this.toggleWish(info);
       $('#been-btn').after(wb);
     }
-    const save = () => { this._suppressPanel = true; store.set(info.key, { d: $('#f-date').value, note: $('#f-note').value }); };
-    if (on) { $('#f-date').onchange = save; $('#f-note').onchange = save; }
+    if (on) this.wireNote(info.key);
     this.updateExploreCounts();
     const extra = $('#explore-extra');
     if (type === 'country') this.renderCountryExtra(extra, info);
@@ -632,9 +700,8 @@ export class UI {
   }
 
   async renderStateExtra(el, info) {
-    await loadStates().catch(() => {});
     const sid = this.sel.id, cid = info.cid, C = store.settings.colors;
-    const lms = LANDMARKS.filter(l => l.cc === cid && this.lmState(l) === sid);
+    const lms = LANDMARKS.filter(l => l.cc === cid && l.sid === sid);
     el.innerHTML = `${lms.length ? `<div class="p-sec"><h3>WONDERS HERE</h3><div class="lm-chips">${lms.map(l => lmChip(l)).join('')}</div></div>` : ''}
       <div class="p-sec"><h3>CITIES & TOWNS <span id="st-count"></span></h3><input class="filter-input" id="ci-filter" placeholder="Find a city or town…" aria-label="Find a city or town"><div class="ck-list" id="ci-list" style="margin-top:8px"><div class="muted">Loading…</div></div></div>`;
     paintSprites(el); this.wireLmToggles(el);
@@ -655,10 +722,6 @@ export class UI {
     };
     draw();
     $('#ci-filter').oninput = debounce(() => { limit = 80; draw(); }, 90);
-  }
-  lmState(l) {
-    if (!this.stateLmCache.has(l.id)) this.stateLmCache.set(l.id, stateAt(l.lon, l.lat, l.cc));
-    return this.stateLmCache.get(l.id);
   }
   /** A city's own landmarks as a checklist (ticking one logs it, and the city, state and country). */
   renderCityExtra(el, info) {
@@ -747,21 +810,23 @@ export class UI {
 
   renderWelcome(body) {
     const n = store.visitedCountries().length;
-    const recent = Object.entries(store.book.items).filter(([k]) => !k.startsWith('w:')).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).slice(0, 8);
-    const day = Math.floor(Date.now() / 864e5);
-    const spot = LANDMARKS[(day * 7919) % LANDMARKS.length];
+    const recent = store.placeEntries().sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).slice(0, 8);
+    const daily = today();
     body.innerHTML = `
       <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? 'Welcome back, traveler' : 'Start your logbook'}</h2></div>
-      <p class="blurb">Click any <b>country</b> to stamp it. Zoom in and click a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
+      <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
       <div class="row-btns"><button class="pix-btn small primary" id="w-quick">＋ Quick add many places</button><button class="pix-btn small" id="w-locate">📍 Check in where I am</button><button class="pix-btn small ghost" id="w-search">🔎 Search</button></div>
-      <div class="p-sec"><h3>WONDER OF THE DAY</h3>
-        <button class="lm-chip" data-id="${spot.id}" style="width:100%;padding:10px"><canvas data-sprite="${spot.sprite}" style="width:72px;height:72px"></canvas>
-        <span><b>${esc(spot.name)}</b><br><span class="muted">${esc(spot.blurb)}</span></span></button></div>
+      ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
+      <div class="p-sec"><h3>DAILY WONDER${daily.streak ? ` <span>${daily.streak} day streak</span>` : ''}</h3>
+        <button class="lm-chip daily-card" id="w-daily"><canvas data-sprite="${lmById(daily.id)?.sprite || 'ruins'}" style="width:72px;height:72px"></canvas>
+        <span><b>${daily.done ? (daily.done === 1 ? `Solved in ${daily.guesses.length}` : 'Played today') : daily.guesses.length ? 'Carry on guessing' : 'Which country is this in?'}</b><br><span class="muted">${daily.done ? 'See the answer, share it, or play a practice round. A new one comes at midnight.' : `A new wonder every day, the same for everyone. ${GUESSES - daily.guesses.length} guesses left.`}</span></span></button></div>
       ${recent.length ? `<div class="p-sec"><h3>RECENTLY LOGGED</h3>${recent.map(([k, v]) => this.recentTag(k, v)).join('')}</div>` : ''}
       <div class="p-sec"><h3>TIPS</h3><p class="muted">• Switch between the globe and a flat map with the globe/map button.<br>• Tap ☆ on any place to add it to your wishlist.<br>• Sign in with Google to sync your logbook across devices and compete with friends.</p></div>`;
     $('#w-locate').onclick = () => this.locate();
     $('#w-quick').onclick = () => this.openQuick();
     $('#w-search').onclick = () => $('#search').focus();
+    $('#w-daily').onclick = () => this.openDaily();
+    if ($('#w-share')) $('#w-share').onclick = () => this.openShare();
     this.wireLmChips(body);
     this.wireTags(body);
   }
@@ -817,36 +882,39 @@ export class UI {
   renderBeen(body, sw) {
     const cs = store.visitedCountries();
     if (!cs.length && !store.landmarks().length) {
-      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Click a country on the map to stamp your first one, or add a whole list at once.</p><button class="pix-btn primary small" id="lb-quick">＋ Quick add places</button></div>`;
+      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Tap a country on the map to stamp your first one, or add a whole list at once.</p><button class="pix-btn primary small" id="lb-quick">＋ Quick add places</button></div>`;
       $('#lb-quick').onclick = () => this.openQuick();
       return;
     }
+    const nameOf = cid => country(cid)?.name || cid;   // an id from a newer or damaged backup may not be on our map
     const byCont = {};
     for (const cid of cs) { const c = country(cid); (byCont[c?.cont || 'Other'] ||= []).push(cid); }
     const cities = store.cities(), states = store.visitedStates(), lms = store.landmarks();
     let html = sw + `<div class="row-btns" style="margin:10px 0 6px;flex-wrap:nowrap"><input class="filter-input" id="lb-filter" placeholder="Filter your logbook…" aria-label="Filter your logbook"><button class="pix-btn small primary" id="lb-quick" style="white-space:nowrap">＋ Quick add</button></div>`;
+    html += backupHint();
     for (const cont of [...CONTINENTS, 'Seven seas (open ocean)', 'Other']) {
       const list = byCont[cont]; if (!list) continue;
-      list.sort((a, b) => country(a).name.localeCompare(country(b).name));
+      list.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
       html += `<div class="cont-h"><span>${esc(cont.toUpperCase())}</span><span>${list.length}</span></div>`;
       for (const cid of list) {
-        const c = country(cid);
+        const name = nameOf(cid);
         const st = states.filter(s => stateMeta(s)?.cid === cid);
         const ci = cities.filter(([, v]) => v.c === cid);
         const lm = lms.filter(l => store.landmarkPlace(l).c === cid);
         const d = store.get('c:' + cid)?.d;
-        html += `<div class="lb-country" data-name="${esc(fold(c.name + ' ' + st.map(s => stateMeta(s)?.name).join(' ') + ' ' + ci.map(([, v]) => v.n).join(' ')))}">
-          <div class="lb-row" data-cid="${cid}">${flagHTML(cid)}<span class="nm">${esc(c.name)}</span><span class="cnt">${[st.length && st.length + ' reg', ci.length && ci.length + ' cities', lm.length && lm.length + '★', d && fmtMonth(d)].filter(Boolean).join(' · ')}</span><span class="chev">›</span></div>
+        html += `<div class="lb-country" data-name="${esc(fold(name + ' ' + st.map(s => stateMeta(s)?.name).join(' ') + ' ' + ci.map(([, v]) => v.n).join(' ')))}">
+          <div class="lb-row" data-cid="${cid}">${flagHTML(cid)}<span class="nm">${esc(name)}</span><span class="cnt">${[st.length && st.length + ' reg', ci.length && ci.length + (ci.length === 1 ? ' city' : ' cities'), lm.length && lm.length + '★', d && fmtMonth(d)].filter(Boolean).join(' · ')}</span><span class="chev">›</span></div>
           <div class="lb-inner">
-            <button class="pix-btn small ghost" data-sel="country:${cid}:">Open ${esc(c.name)} ›</button><div style="height:6px"></div>
-            ${st.map(s => `<button class="tag st" data-sel="state:${s}:"><i></i>${esc(stateMeta(s)?.name)}</button>`).join('')}
-            ${ci.sort((a, b) => a[1].n.localeCompare(b[1].n)).map(([id, v]) => `<button class="tag ci" data-sel="city:${id}:${cid}"><i></i>${esc(v.n)}</button>`).join('')}
+            <button class="pix-btn small ghost" data-sel="country:${cid}:">Open ${esc(name)} ›</button><div style="height:6px"></div>
+            ${st.map(s => `<button class="tag st" data-sel="state:${s}:"><i></i>${esc(stateMeta(s)?.name || s)}</button>`).join('')}
+            ${ci.sort((a, b) => String(a[1].n || '').localeCompare(b[1].n || '')).map(([id, v]) => `<button class="tag ci" data-sel="city:${id}:${cid}"><i></i>${esc(v.n || 'City ' + id)}</button>`).join('')}
             ${lm.map(l => `<button class="tag lm" data-sel="landmark:${l}:"><i></i>${esc(this.keyName('l:' + l))}</button>`).join('')}
           </div></div>`;
       }
     }
     body.innerHTML = html;
     $$('.lb-row', body).forEach(r => r.onclick = () => r.parentElement.classList.toggle('open'));
+    wireHint(body, this);
     this.wireTags(body);
     $('#lb-quick').onclick = () => this.openQuick();
     $('#lb-filter').oninput = e => {
@@ -859,17 +927,19 @@ export class UI {
 
   // ---- passport ----
   renderPassport(body) {
-    const cs = Object.entries(store.book.items).filter(([k]) => k.startsWith('c:')).sort((a, b) => (sortDate(a[1]) - sortDate(b[1])));
+    const cs = store.placeEntries().filter(([k]) => k.startsWith('c:')).sort((a, b) => (sortDate(a[1]) - sortDate(b[1])));
     const lms = store.landmarks().filter(isWonder);
     const name = cloud.user?.name || 'Traveler';
     body.innerHTML = `<div class="pp-cover"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><div class="t">PASSPORT</div><div class="s">${esc(name)} · ${cs.length} ${cs.length === 1 ? 'stamp' : 'stamps'}</div></div>
+      ${cs.length ? '<div class="row-btns"><button class="pix-btn small" id="pp-share">Share my map</button></div>' : ''}
       <div class="passport"><div class="passport-head"><span>VISAS / ENTRIES</span><span>${cs.length}</span></div>
-      ${cs.length ? `<div class="stamps">${cs.map(([k, v], i) => `<div class="stamp" data-sel="country:${k.slice(2)}:" title="${esc(country(k.slice(2))?.name)}">${stampSVG(k.slice(2), v, i)}</div>`).join('')}</div>`
+      ${cs.length ? `<div class="stamps">${cs.map(([k, v], i) => `<div class="stamp" data-sel="country:${k.slice(2)}:" title="${esc(country(k.slice(2))?.name || k.slice(2))}">${stampSVG(k.slice(2), v, i)}</div>`).join('')}</div>`
         : `<div class="empty"><p>No stamps yet.<br>Every country you mark visited lands here as a stamp.</p></div>`}
       ${lms.length ? `<div class="passport-head" style="margin-top:18px"><span>WONDER STICKERS</span><span>${lms.length}</span></div>
         <div class="lm-chips">${lms.map(id => LANDMARK_BY_ID[id]).filter(Boolean).map(l => `<button class="lm-chip on" data-id="${l.id}" style="background:transparent;color:#3b2f22"><canvas data-sprite="${l.sprite}"></canvas>${esc(l.name)}</button>`).join('')}</div>` : ''}
       </div>`;
     this.wireTags(body); this.wireLmChips(body);
+    if ($('#pp-share')) $('#pp-share').onclick = () => this.openShare();
   }
 
   // ---- landmarks / wonders ----
@@ -947,6 +1017,7 @@ export class UI {
     const r = [...RANKS].reverse().find(([n]) => st.un >= n);
     const next = RANKS.find(([n]) => n > st.un);
     body.innerHTML = `<div class="rank"><canvas data-icon="star" style="width:60px;height:54px"></canvas><div><div class="t">${esc(r[1].toUpperCase())}</div><div class="s">${esc(r[2])}${next ? ` ${next[0] - st.un} more ${next[0] - st.un === 1 ? 'country' : 'countries'} to <b>${esc(next[1])}</b>.` : ''}</div></div></div>
+      <div class="row-btns"><button class="pix-btn small primary" id="st-share">Share my map</button></div>
       <div class="big-stats">
         <div class="bs"><b>${st.un}<small style="font-size:10px">/195</small></b><span>countries (UN + observers)</span></div>
         <div class="bs"><b>${st.pctWorld.toFixed(1)}%</b><span>of the world’s land area</span></div>
@@ -962,18 +1033,20 @@ export class UI {
         return `<div class="cont-row"><span>${c}</span><div class="bar"><i style="width:calc(${pct * 100}% - 4px)"></i></div><span class="n">${s.got}/${s.total}</span></div>`; }).join('')}</div>
       <div class="p-sec"><h3>WONDER CATEGORIES</h3>${Object.entries(CATEGORIES).map(([k, n]) => { const all = LANDMARKS.filter(l => l.cat === k); const got = all.filter(l => store.has('l:' + l.id)).length;
         return `<div class="cont-row"><span>${n}</span><div class="bar" style="--fill:var(--c-landmark)"><i style="width:calc(${(got / all.length) * 100}% - 4px)"></i></div><span class="n">${got}/${all.length}</span></div>`; }).join('')}</div>`;
+    $('#st-share').onclick = () => this.openShare();
   }
   computeStats() { return computeStats(); }
 
   renderRibbon() {
     const st = this.computeStats();
-    $('#ribbon').innerHTML = [
-      [st.un, 'countries', 'var(--c-country)'], [st.states, 'states', 'var(--c-state)'], [st.cities, 'cities', 'var(--c-city)'],
-      [st.lms, 'wonders', 'var(--c-landmark)'], [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'of world', 'var(--ink-3)'],
+    const word = (n, one, many) => n === 1 ? one : many;
+    const totals = [[st.un, word(st.un, 'country', 'countries'), 'var(--c-country)'], [st.states, word(st.states, 'state', 'states'), 'var(--c-state)'],
+      [st.cities, word(st.cities, 'city', 'cities'), 'var(--c-city)'], [st.lms, word(st.lms, 'wonder', 'wonders'), 'var(--c-landmark)']];
+    $('#ribbon').innerHTML = [...totals,
+      [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'of world', 'var(--ink-3)'],
     ].map(([n, l, c]) => `<div class="rb"><b>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
-    $('#brand-sub').textContent = st.un ? `${st.un} countries & counting` : 'your world logbook';
-    $('#sheet-peek').innerHTML = [[st.un, 'countries', 'var(--c-country)'], [st.states, 'states', 'var(--c-state)'], [st.cities, 'cities', 'var(--c-city)'],
-      [st.lms, 'wonders', 'var(--c-landmark)'], [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'world', 'var(--ink-3)']]
+    $('#brand-sub').textContent = st.un ? `${st.un} ${word(st.un, 'country', 'countries')} & counting` : 'your world logbook';
+    $('#sheet-peek').innerHTML = [...totals, [st.pctWorld.toFixed(st.pctWorld < 10 ? 1 : 0) + '%', 'world', 'var(--ink-3)']]
       .map(([n, l, c]) => `<div class="pk"><b>${n}</b><span>${l}</span><i style="background:${c}"></i></div>`).join('');
   }
   renderLegend() {
@@ -991,21 +1064,33 @@ export class UI {
   wireSearch() {
     const input = $('#search'), box = $('#search-results');
     let active = -1, items = [], idxLoaded = false;
+    const lists = {};
     const run = async () => {
       const q = fold(input.value.trim());
       if (q.length < 2) { box.hidden = true; return; }
-      if (!idxLoaded) { idxLoaded = true; loadCityIndex().then(() => run()).catch(() => {}); }
-      const score = n => { const f = fold(n); return f === q ? 0 : f.startsWith(q) ? 1 : f.includes(' ' + q) ? 2 : f.includes(q) ? 3 : 9; };
-      const pick = (arr, nameFn, n) => arr.map(x => [x, score(nameFn(x))]).filter(([, s]) => s < 9).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);
-      let cs = pick(Object.entries(DATA.meta.countries), ([, c]) => c.name + ' ' + c.long, 5);
-      let ss = pick(Object.entries(DATA.meta.states), ([, s]) => s.name, 5);
-      let ls = pick(SIGHTS.length ? [...LANDMARKS, ...SIGHTS] : LANDMARKS, l => l.name, 5);
-      let ci = [];
-      try { const idx = await loadCityIndex(); ci = []; for (const r of idx) { const s = score(r[1]); if (s < 9) { ci.push([r, s]); if (ci.length > 400) break; } } ci = ci.sort((a, b) => a[1] - b[1] || b[0][5] - a[0][5]).slice(0, 8).map(([r]) => r); } catch { }
+      const only = !!this.game;                        // playing the daily wonder: a guess is always a country
+      if (!idxLoaded && !only) { idxLoaded = true; loadCityIndex().then(() => run()).catch(() => {}); }
+      const rate = f => f === q ? 0 : f.startsWith(q) ? 1 : f.includes(' ' + q) ? 2 : f.includes(q) ? 3 : 9, score = n => rate(fold(n));
+      // the first n of the best kind of match, in the list's own order (cities run from the biggest down)
+      const pick = (arr, nameFn, n) => {
+        const names = foldedNames(arr, nameFn), found = [[], [], [], []];
+        for (let i = 0; i < names.length; i++) if (names[i].includes(q)) { const b = found[rate(names[i])]; if (b.length < n) b.push(arr[i]); }
+        return found.flat().slice(0, n);
+      };
+      lists.c ||= Object.entries(DATA.meta.countries); lists.s ||= Object.entries(DATA.meta.states);
+      if (lists.l?.length !== LANDMARKS.length + SIGHTS.length) lists.l = [...LANDMARKS, ...SIGHTS];
+      let cs = pick(lists.c, ([, c]) => c.name + ' ' + c.long, 5), ss = [], ls = [], ci = [], kn = [];
+      if (only) { const id = countryCode(q); if (id && !cs.some(x => x[0] === id)) cs = [[id, country(id)], ...cs]; }
+      else {
+        ss = pick(lists.s, ([, s]) => s.name, 5);
+        ls = pick(lists.l, l => l.name, 5);
+        try { ci = pick(await loadCityIndex(), r => r[1], 8); } catch { /* offline: search what is here */ }
+        kn = (await known(q)).filter(c => c.type !== 'country');   // "cologne" is in our data as Köln
+      }
       // Nothing, or hardly anything, matched as typed: add what they most likely meant ("madird" → Madrid).
       // A guess ranks after any real match: 4 (a near miss) to 8, so groups still sort sensibly.
       const guess = new Map();
-      if (q.length >= 3 && cs.length + ss.length + ls.length + ci.length < 3) {
+      if (q.length >= 3 && !kn.length && cs.length + ss.length + ls.length + ci.length < 3) {
         const more = (have, index, idOf, n) => {
           const seen = new Set(have.map(idOf));
           for (const { item, score: s } of index.search(q, { limit: n, minScore: 0.5 })) {
@@ -1015,6 +1100,7 @@ export class UI {
           return have;
         };
         cs = more(cs, fuzzyCountries(), x => x[0], 4);
+        if (!only) {
         ls = more(ls, fuzzyLandmarks(), x => x.id, 4);
         ss = more(ss, fuzzyStates(), x => x[0], 4);
         try { ci = more(ci, await fuzzyCities(), x => x[0], 8); } catch { }
@@ -1024,6 +1110,7 @@ export class UI {
         if (top && partial.length && top[5] >= 20 * Math.max(...partial.map(r => r[5]))) {
           ci = [...ci.filter(r => !guess.has(r) && score(r[1]) === 0), top, ...partial, ...ci.filter(r => guess.has(r) && r !== top)];
         }
+        }
       }
       if (fold(input.value.trim()) !== q) return;
       items = [];
@@ -1031,6 +1118,7 @@ export class UI {
       const groups = [];
       const grp = (title, arr, fn, best) => { if (arr.length) groups.push({ title, arr, fn, best }); };
       const best = (arr, nameFn, adj = () => 0) => Math.min(...arr.map(x => (guess.get(x) ?? score(nameFn(x))) + adj(x)));
+      grp('BEST MATCH', kn, c => [`${flagHTML(c.cid)}<span>${esc(c.label)}</span><span class="sr-sub">${esc(c.sub)}</span>`, [c.type, c.id, c.cid]], -9);
       grp('COUNTRIES', cs, ([id, c]) => [`${flagHTML(id)}<span>${esc(c.name)}</span><span class="sr-sub">${store.isVisited('c:' + id) ? '✓ ' : ''}${esc(c.cont)}</span>`, ['country', id]], best(cs, ([, c]) => c.name) - 0.5);
       grp(SIGHTS.length ? 'WONDERS & SIGHTS' : 'WONDERS', ls, l => [`<canvas data-sprite="${l.sprite}"></canvas><span>${esc(l.name)}</span><span class="sr-sub">${store.has('l:' + l.id) ? '★ ' : ''}${esc(country(l.cc)?.name || '')}</span>`, ['landmark', l.id]], best(ls, l => l.name) - 1);
       grp('STATES & REGIONS', ss, ([id, s]) => [`${flagHTML(s.cid)}<span>${esc(s.name)}</span><span class="sr-sub">${store.isVisited('s:' + id) ? '✓ ' : ''}${esc(country(s.cid)?.name)}</span>`, ['state', id]], best(ss, ([, s]) => s.name) - 0.2);
@@ -1046,6 +1134,7 @@ export class UI {
     const choose = i => {
       const s = items[i]; if (!s) return;
       box.hidden = true; input.blur();
+      if (this.game) { input.value = ''; return this.game.choose(s[1]); }
       this.select(s[0], s[1], { fly: true, props: { cid: s[2] } });
     };
     let t;
@@ -1055,8 +1144,8 @@ export class UI {
     input.onkeydown = e => {
       const btns = $$('.sr-item', box);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length; btns.forEach((b, i) => b.classList.toggle('active', i === active)); btns[active]?.scrollIntoView({ block: 'nearest' }); }
-      else if (e.key === 'Enter') choose(active >= 0 ? active : 0);
-      else if (e.key === 'Escape') { box.hidden = true; input.blur(); }
+      else if (e.key === 'Enter') { e.preventDefault(); choose(active >= 0 ? active : 0); }   // or the same key press would also press the button that gets the focus next
+      else if (e.key === 'Escape') { e.preventDefault(); box.hidden = true; input.blur(); }
     };
     document.addEventListener('keydown', e => { if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); input.focus(); } });
   }
@@ -1130,20 +1219,7 @@ export class UI {
       }
     });
     $('#auto-parents').onchange = e => store.setSetting('autoParents', e.target.checked);
-    $('#export-btn').onclick = () => {
-      const blob = new Blob([JSON.stringify({ app: 'where-have-you-been', exported: new Date().toISOString(), logbook: store.snapshot() }, null, 1)], { type: 'application/json' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `logbook-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    };
-    $('#import-file').onchange = async e => {
-      const f = e.target.files[0]; if (!f) return;
-      try { const j = JSON.parse(await f.text()); const book = j.logbook || j; if (!book.items) throw 0;
-        // imported entries win if newer
-        store.merge(book); this.toast('Logbook imported ✓');
-      } catch { this.toast('That file isn’t a logbook export.'); }
-      e.target.value = '';
-    };
-    $('#clear-btn').onclick = () => { if (confirm('Erase every place in your logbook? (Signed-in accounts sync this erase too.)')) { store.clear(); this.toast('Logbook cleared.'); } };
+    wireBackup(this);
   }
   // ───────────────────────── quick add ─────────────────────────
   openQuick(mode) {
@@ -1176,48 +1252,52 @@ export class UI {
     this.renderQuick();
     await Promise.all(this.qrows.map(async r => {
       try { r.cands = await resolveLocal(r.q); } catch (e) { console.warn(e); }
-      r.status = r.cands.length ? 'ok' : 'online';
+      r.status = isSure(r.cands[0]) ? 'ok' : 'online';
     }));
     if (run !== this._quickRun) return;
     this.renderQuick();
     // anything not in our data: ask OpenStreetMap (one request per second)
     for (const r of this.qrows.filter(r => r.status === 'online')) {
-      try { r.cands = await resolveOnline(r.q); } catch (e) { console.warn(e); }
+      let online = [];
+      try { online = await resolveOnline(r.q); } catch (e) { console.warn(e); }
       if (run !== this._quickRun) return;
-      r.status = r.cands.length ? 'found-online' : 'none';
-      r.on = !!r.cands.length;
+      // nothing online either: show the closest guesses, but leave it to the person to tick one
+      r.status = online.length ? 'found-online' : r.cands.length ? 'guess' : 'none';
+      if (online.length) r.cands = [...online, ...r.cands];
+      r.on = !!online.length;
       this.renderQuick();
     }
-    const n = this.qrows.filter(r => r.on && r.cands.length).length;
-    $('#quick-status').textContent = `${n} of ${this.qrows.length} matched`;
+    const n = this.qrows.filter(r => r.on && r.cands.length).length, ask = this.qrows.some(r => r.status === 'guess');
+    $('#quick-status').textContent = `${n} of ${this.qrows.length} matched${ask ? '. Not sure about the dimmed ones: tap ↺ to include one' : ''}`;
   }
   renderQuick() {
     const rows = this.qrows || [];
-    const icon = r => r.status === 'searching' || r.status === 'online' ? '⏳' : r.status === 'none' ? '✕'
+    const icon = r => r.status === 'searching' || r.status === 'online' ? '⏳' : r.status === 'none' ? '✕' : r.status === 'guess' ? '❓'
       : r.cands.length > 1 && r.cands[0].score - r.cands[1].score < 3 ? '❓' : r.status === 'found-online' ? '🌐' : '✓';
     $('#quick-results').innerHTML = rows.map((r, i) => `<div class="qr ${r.on ? '' : 'off'}" data-i="${i}">
       <span class="st" title="${r.status === 'found-online' ? 'Found on OpenStreetMap' : ''}">${icon(r)}</span>
       <span class="q" title="${esc(r.q.text + (r.q.qual ? ', ' + r.q.qual : ''))}">${esc(r.q.text)}${r.q.qual ? `<small class="muted">, ${esc(r.q.qual)}</small>` : ''}</span>
-      ${r.cands.length ? `<select aria-label="Match for ${esc(r.q.text)}">${r.cands.map((c, j) => `<option value="${j}" ${j === r.pick ? 'selected' : ''}>${esc(candLabel(c))}${this.quickMode === 'wish' ? (store.isWished(keyOf(c)) ? ' ★ already on wishlist' : store.isVisited(keyOf(c)) ? ' ✓ already visited' : '') : store.has(keyOf(c)) ? ' ✓ already logged' : ''}</option>`).join('')}</select>`
+      ${r.cands.length && r.status !== 'online' ? `<select aria-label="Match for ${esc(r.q.text)}">${r.cands.map((c, j) => `<option value="${j}" ${j === r.pick ? 'selected' : ''}>${esc(candLabel(c))}${this.quickMode === 'wish' ? (store.isWished(keyOf(c)) ? ' ★ already on wishlist' : store.isVisited(keyOf(c)) ? ' ✓ already visited' : '') : store.has(keyOf(c)) ? ' ✓ already logged' : ''}</option>`).join('')}</select>`
         : `<span class="nf">${r.status === 'none' ? 'Couldn’t find this place, so check the spelling' : r.status === 'online' ? 'Not in our list, so searching online…' : 'Searching…'}</span>`}
       <button class="skip" title="${r.on ? 'Skip' : 'Include'}" aria-label="${r.on ? 'Skip' : 'Include'} ${esc(r.q.text)}">${r.on ? '✕' : '↺'}</button></div>`).join('');
     $$('#quick-results .qr').forEach(el => {
       const r = rows[+el.dataset.i];
-      const sel = $('select', el); if (sel) sel.onchange = () => { r.pick = +sel.value; };
+      const sel = $('select', el); if (sel) sel.onchange = () => { r.pick = +sel.value; if (!r.on) { r.on = true; this.renderQuick(); } };
       $('.skip', el).onclick = () => { r.on = !r.on; this.renderQuick(); };
     });
-    const n = rows.filter(r => r.on && r.cands.length).length;
+    const n = rows.filter(r => r.on && r.cands.length && r.status !== 'online').length;
     $('#quick-foot').hidden = !rows.length;
+    $('#quick-text').classList.toggle('short', !!rows.length);   // on a phone, make room for the matches
     $('#quick-add').textContent = `Add ${n} place${n === 1 ? '' : 's'} to my ${this.quickMode === 'wish' ? 'wishlist' : 'logbook'}`;
     $('#quick-add').disabled = !n;
   }
   async addQuick() {
-    const picks = (this.qrows || []).filter(r => r.on && r.cands.length).map(r => r.cands[r.pick]);
+    const picks = (this.qrows || []).filter(r => r.on && r.cands.length && r.status !== 'online').map(r => r.cands[r.pick]);
     if (!picks.length) return;
     $('#quick-add').textContent = 'Adding…';
-    const entries = [];
+    const entries = [], found = [];
     for (const c of picks) {
-      try { const info = await this.describe(c.type, c.id, { cid: c.cid }); if (info) entries.push(this.quickMode === 'wish' ? ['w:' + info.key, info.data, []] : [info.key, info.data, info.parents]); }
+      try { const info = await this.describe(c.type, c.id, { cid: c.cid }); if (info) found.push(info); if (info) entries.push(this.quickMode === 'wish' ? ['w:' + info.key, info.data, []] : [info.key, info.data, info.parents]); }
       catch (e) { console.warn(e); }
     }
     if (this.quickMode === 'wish') {
@@ -1226,7 +1306,7 @@ export class UI {
       this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
       if (store.settings.showWishlist === false) { store.setSetting('showWishlist', true); $('#toggle-wish').classList.remove('off'); }
       this.toast(`<b>☆ ${entries.length} place${entries.length === 1 ? '' : 's'} added to your wishlist</b>`, 3500);
-      this.lbMode = 'wish'; this.setTab('logbook');
+      this.lbMode = 'wish'; this.setTab('logbook'); this.showPlaces(found);
       return;
     }
     const added = store.addMany(entries);
@@ -1234,7 +1314,13 @@ export class UI {
     this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
     this.toast(`<b>＋ ${entries.length} place${entries.length === 1 ? '' : 's'} logged</b>${added > entries.length ? ` (plus ${added - entries.length} countries/states)` : ''}`, 3500);
     this.celebrate();
-    this.setTab('logbook');
+    this.lbMode = 'been'; this.setTab('logbook'); this.showPlaces(found);
+  }
+  /** Turn the map to the places that were just added, so they are seen lighting up. */
+  showPlaces(infos) {
+    if (this.isPhone()) this.setSheet('half');
+    if (infos.length === 1 && infos[0].meta?.bbox) return this.map.fitBBox(infos[0].meta.bbox, { maxZoom: 6 });
+    this.map.fitPoints(infos.map(i => i.lngLat).filter(Boolean));
   }
 
   // ───────────────────────── trip: country → which cities → which sights ─────────────────────────
@@ -1354,10 +1440,14 @@ export class UI {
     const el = $('#' + id);
     this._sheetOpener = document.activeElement;
     el.hidden = false;
+    // the phone's Back button closes the dialog instead of leaving the site (Android; other browsers don't have this)
+    this._back?.destroy(); this._back = null;
+    try { if (window.CloseWatcher) { this._back = new CloseWatcher(); this._back.onclose = () => { this._back = null; if (!el.hidden) this.closeSheet(el); }; } } catch { /* not allowed just now */ }
     (focusSel && $(focusSel, el) || $('button, input, textarea, select', el))?.focus();
   }
   closeSheet(el) {
     el.hidden = true;
+    this._back?.destroy(); this._back = null;
     if (this._sheetOpener?.isConnected) this._sheetOpener.focus();
   }
   openTheme() { this.renderThemeSheet(); this.openSheet('theme-sheet', '.theme-card.active'); }
@@ -1468,11 +1558,21 @@ function dexCard(l, no) {
 }
 /** The city, state and country keys of a landmark's place. */
 function placeKeys(p) { return [p.ci ? 'ci:' + p.ci : '', p.s ? 's:' + p.s : '', p.c ? 'c:' + p.c : ''].filter(Boolean); }
+function drawSprite(c) {
+  const key = c.dataset.sprite; if (!key) return;
+  if (!spriteReady(key)) return loadSprites().then(() => drawSprite(c), () => {});
+  c.getContext('2d').drawImage(renderSprite(key, +(c.dataset.scale || 4)), 0, 0);
+  c.removeAttribute('data-sprite');
+}
+const inView = window.IntersectionObserver && new IntersectionObserver(seen => {
+  for (const e of seen) if (e.isIntersecting) { inView.unobserve(e.target); drawSprite(e.target); }
+}, { rootMargin: '300px' });
 export function paintSprites(root) {
-  for (const c of root.querySelectorAll('canvas[data-sprite]')) {
-    const src = renderSprite(c.dataset.sprite, +(c.dataset.scale || 4));
-    c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0);
-    c.removeAttribute('data-sprite');
+  const list = root.querySelectorAll('canvas[data-sprite]');
+  for (const c of list) {
+    c.width = c.height = SPRITE_SIZE * (c.dataset.scale || 4);
+    // a long list (all 469 wonders) is drawn as it scrolls into view
+    if (list.length > 40 && inView) inView.observe(c); else drawSprite(c);
   }
   for (const c of root.querySelectorAll('canvas[data-icon]')) {
     const src = renderIcon(c.dataset.icon, '#fff', 4);
@@ -1480,8 +1580,17 @@ export function paintSprites(root) {
     c.removeAttribute('data-icon');
   }
 }
-function fmtMonth(d) { const [y, m] = (d || '').split('-'); return y ? `${MONTHS[+m - 1] || ''} ${y}` : ''; }
-function sortDate(v) { if (v.d) return new Date(v.d + '-01').getTime(); return v.t || 0; }
+/** "2024-03" from what someone types where the browser has no month picker (Firefox, Safari on a Mac): 2024-03, 3/2024,
+ *  March 2024. '' when empty, null when it isn't a month yet. */
+function readMonth(s) {
+  s = s.trim(); if (!s) return '';
+  const w = s.toUpperCase().match(/[A-Z]{3,}/), y = s.match(/(?:19|20)\d\d/);
+  if (!y) return null;
+  const n = w ? MONTHS.indexOf(w[0].slice(0, 3)) + 1 : +(s.replace(y[0], '').match(/\d{1,2}/)?.[0] || 0);
+  return n >= 1 && n <= 12 ? `${y[0]}-${String(n).padStart(2, '0')}` : null;
+}
+function fmtMonth(d) { const [y, m] = String(d || '').split('-'); return y ? `${MONTHS[+m - 1] || ''} ${y}` : ''; }
+function sortDate(v) { return (v.d && new Date(v.d + '-01').getTime()) || v.t || 0; }
 function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 /** A rubber passport stamp as SVG, unique per country. */

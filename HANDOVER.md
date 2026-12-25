@@ -156,6 +156,10 @@ Queries used: `where('to','==',uid)` and `where('from','==',uid)`. These are sin
 |---|---|---|
 | `whyb.logbook.v1` | localStorage | the `book` object above |
 | `whyb.settings.v1` | localStorage | the settings object above |
+| `whyb.logbook.damaged` | localStorage | only after a save that couldn't be read: its text, word for word |
+| `whyb.backup.v1` | localStorage | when the last backup was made, or the reminder was put away (ms) |
+| `whyb.daily.v1` | localStorage | the daily wonder: today's guesses, streak, best, played, won. Not synced |
+| `whyb-app-1`, `whyb-places-1` | Cache Storage | the offline copy of the app and up to 40 country files (`sw.js`) |
 | `firebaseLocalStorageDb` | IndexedDB (written by the Firebase SDK) | signed-in session, keyed by API key |
 | `whyb.signedin.v1` | localStorage | `'1'` after a sign-in on this browser, `'0'` when signed out; decides whether Firebase loads at boot |
 | `whyb.redirect` | sessionStorage | set only while a redirect sign-in is in flight |
@@ -174,7 +178,7 @@ npm run test:friends   # two-browser Playwright run in the emulator: claim, requ
 - Both passed on 2026-11-23: 28/28, and the end-to-end run had 0 errors.
 - `firebase.json` at the root configures the emulators (auth 9099, firestore 8080).
 - `tests/friends.e2e.cjs` serves the repo itself on port 8770 and opens `/?emulator=1`.
-- There are no automated tests for the map UI. Earlier checks were manual Playwright runs at desktop and iPhone sizes.
+- The map UI, saving and the features without an account are tested by `tools/test-save.mjs` and `tools/e2e-app.js` (see `tools/README.md`).
 
 ## 9. Known bugs and limits; nothing was in progress
 - **Friends rules unpublished:** see §1.

@@ -120,6 +120,8 @@
 
   <button class="fab phone-only" id="quick-fab" aria-label="Quick add places"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 5v14M5 12h14"/></svg> Add places</button>
 
+  <button class="daily-btn" id="daily-btn" aria-label="Play the daily wonder"><img src="assets/sprites/_star.svg" alt="" width="20" height="18"> Daily wonder <b id="daily-streak"></b></button>
+
   <div class="compare-bar" id="compare-bar" role="status" hidden></div>
 
   <!-- hover tip -->
@@ -162,7 +164,7 @@
       <h3>Your data</h3>
       <div class="row-btns">
         <button class="pix-btn small" id="export-btn">⬇ Export logbook</button>
-        <label class="pix-btn small ghost">⬆ Import<input type="file" id="import-file" accept="application/json" hidden></label>
+        <button class="pix-btn small ghost" id="import-btn">⬆ Import</button><input type="file" id="import-file" accept=".json,application/json" aria-label="Backup file" hidden>
         <button class="pix-btn small danger" id="clear-btn">Reset</button>
       </div>
       <h3>About &amp; privacy</h3>
@@ -191,11 +193,17 @@
     <div class="sheet-card trip-card" id="trip-card"></div>
   </div>
 
+  <!-- share: a picture or a link (js/share.js fills it) -->
+  <div class="sheet" id="share-sheet" role="dialog" aria-modal="true" aria-label="Share your map" hidden>
+    <div class="sheet-card" id="share-card"></div>
+  </div>
+
   <!-- account sheet -->
   <div class="sheet" id="account-sheet" role="dialog" aria-modal="true" aria-label="Your account" hidden>
     <div class="sheet-card" id="account-card"></div>
   </div>
 
+  <div class="save-alert" id="save-alert" role="alert" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Landing view: real content, readable without JavaScript. js/landing.js turns the CTA on once the map is ready. -->
@@ -216,6 +224,7 @@
               <div class="boot-bar" aria-hidden="true"><span id="boot-progress"></span></div>
               <div class="boot-msg" id="boot-msg" role="status">Loading the world…</div>
             </div>
+            <a class="l-daily" href="?daily">Or play today’s wonder game</a>
           </div>
           <noscript><p class="l-noscript">The interactive map needs JavaScript. You can still browse every <a href="country/">country page</a>.</p></noscript>
         </div>

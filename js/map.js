@@ -5,8 +5,13 @@ import { LANDMARKS, SIGHTS } from './landmarks.js';
 // city sights only show once you are zoomed into a city
 const SIGHT_MINZOOM = 11;
 const ZOOM_OK = ['>=', ['zoom'], ['get', 'mz']];
+// "is this feature's id one of these?" as a lookup table. The plain 'in' test walks the whole list again for every shape on
+// screen, which is what made the map slow with hundreds of places logged.
+const isIn = (key, list) => list.length ? ['match', key, [...new Set(list)], true, false] : ['in', key, ['literal', []]];
+const notIn = (key, list) => list.length ? ['match', key, [...new Set(list)], false, true] : true;
+const ID = ['get', 'id'], CID = ['get', 'cid'];
 const lmFeature = l => pt([l.lon, l.lat], { id: l.id, name: l.name, icon: 'lm-' + l.sprite, rank: l.rank, cat: l.cat, mz: l.sight ? SIGHT_MINZOOM : 0 });
-import { renderSprite, renderIcon } from './sprites.js';
+import { renderSprite, renderIcon, loadSprites, spriteReady } from './sprites.js';
 
 const maplibregl = window.maplibregl;
 
@@ -34,8 +39,9 @@ export class WorldMap extends EventTarget {
     super();
     this.container = container;
     this.selected = null; // {type, id}
-    this.loadedCityFeatures = new Map(); // cid -> features
-    this.hd = new Map(); // cid -> high-detail state polygons
+    this.townIds = new Map(); // cid -> ids of its towns on the map
+    this.hd = new Map(); // cid -> ids of its high-detail state polygons
+    this._sent = {}; // source id -> what it was last given, so unchanged pins aren't sent again
     this.popup = null;
     this._empty = {}; // layer id -> true while its filter matches nothing (layer switched off)
   }
@@ -54,7 +60,7 @@ export class WorldMap extends EventTarget {
         // the normal 300 ms fade is switched back on once the map is first idle, see _build()
         transition: { duration: 0, delay: 0 },
       },
-      center: [10, 25], zoom: worldZoom(proj, this.container), minZoom: 0, maxZoom: 17,
+      center: startCenter(proj), zoom: worldZoom(proj, this.container), minZoom: 0, maxZoom: 17,
       attributionControl: false, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
       localIdeographFontFamily: "'Noto Sans', sans-serif",
     });
@@ -66,24 +72,38 @@ export class WorldMap extends EventTarget {
     return new Promise(res => this.map.on('load', () => { this._build(); res(this); }));
   }
   /** Keep the map centred in the area not covered by the side panel. */
-  _applyPadding() {
+  _applyPadding(smooth) {
     const w = this.container.clientWidth, h = this.container.clientHeight;
-    this.panelPad = w > 820 ? { top: 80, right: Math.min(440, w * 0.38) + 20, bottom: 0, left: 0 }
+    const pad = this.panelPad = w > 820 ? { top: 80, right: Math.min(440, w * 0.38) + 20, bottom: 0, left: 0 }
       : { top: 70, right: 0, bottom: Math.min(this.bottomPad ?? 150, h * 0.6), left: 0 };
-    this.map.setPadding(this.panelPad);
+    const now = this.map.getPadding();
+    if (Object.keys(pad).every(k => Math.abs((now[k] || 0) - pad[k]) < 1)) return;
+    if (this._flight) return;                          // setPadding would stop the flight dead: it is put right on landing
+    if (smooth) this.map.easeTo({ padding: pad, duration: 280 }); else this.map.setPadding(pad);
+  }
+  /** Every flight goes through here, so the sheet opening or closing on the way can't cancel it. */
+  _fly(opts) {
+    const flight = this._flight = {}, m = this.map;
+    m.flyTo({ speed: 1.4, padding: this.panelPad, ...opts });
+    const landed = () => { if (this._flight !== flight) return; this._flight = null; this._applyPadding(); };
+    if (m.isEasing()) m.once('moveend', landed); else landed();
   }
   /** phones: keep the map centred in the part not covered by the bottom sheet */
   setBottomPad(px) {
     if (this.container.clientWidth > 820) return;
     this.bottomPad = px;
-    this._applyPadding();
+    this._applyPadding(true);                          // in step with the sheet
   }
 
   _build() {
     const m = this.map;
     const meta = DATA.meta;
     // images: wonder sprites are drawn on demand, the first time the map needs each one (they only show from zoom 3)
-    m.on('styleimagemissing', e => { if (e.id.startsWith('lm-') && !m.hasImage(e.id)) this._addCanvasImage(e.id, renderSprite(e.id.slice(3), 4)); });
+    m.on('styleimagemissing', e => {
+      const key = e.id.slice(3), draw = () => { if (!m.hasImage(e.id)) this._addCanvasImage(e.id, renderSprite(key, 4)); };
+      if (!e.id.startsWith('lm-')) return;
+      if (spriteReady(key)) draw(); else loadSprites().then(draw, () => {});
+    });
     this._makePins();
 
     // sources
@@ -93,13 +113,13 @@ export class WorldMap extends EventTarget {
     // state borders (2.4 MB) load once they can show: zoomed in past the whole-world view, or a state is in the logbook
     m.addSource('states', { type: 'geojson', data: fc([]), promoteId: 'id', tolerance: 0.3 });
     this._statesLoaded = false;
-    m.addSource('states-hd', { type: 'geojson', data: fc([]), tolerance: 0.2 });
+    m.addSource('states-hd', { type: 'geojson', data: fc([]), promoteId: 'id', tolerance: 0.2 });
     m.addSource('graticule', { type: 'geojson', data: graticule() });
     m.addSource('country-labels', { type: 'geojson', data: fc(Object.entries(meta.countries).map(([id, c]) =>
       pt(c.label, { id, name: c.name, area: c.area || 0, mz: c.area > 1.5e6 ? 1 : c.area > 4e5 ? 2 : c.area > 1e5 ? 3 : c.area > 2e4 ? 4 : 5 }))) });
     m.addSource('state-labels', { type: 'geojson', data: fc(Object.entries(meta.states).map(([id, s]) => pt(s.label, { id, name: s.name, cid: s.cid }))) });
     m.addSource('ocean-labels', { type: 'geojson', data: fc(OCEANS.map(([name, x, y]) => pt([x, y], { name }))) });
-    m.addSource('cities', { type: 'geojson', data: fc([]) });
+    m.addSource('cities', { type: 'geojson', data: fc([]), promoteId: 'id' });
     m.addSource('visited-cities', { type: 'geojson', data: fc([]) });
     m.addSource('wish-cities', { type: 'geojson', data: fc([]) });
     m.addSource('landmarks', { type: 'geojson', data: fc(LANDMARKS.map(lmFeature)) });
@@ -301,21 +321,26 @@ export class WorldMap extends EventTarget {
       const mine = new Set(this.compare.mine), theirs = new Set(this.compare.theirs);
       const both = [...mine].filter(c => theirs.has(c)), onlyThem = [...theirs].filter(c => !mine.has(c));
       vc = [...new Set([...mine, ...theirs])]; vs = [];
-      fill = ['case', ['in', ['coalesce', ['get', 'cid'], ['get', 'id']], ['literal', both]], '#a855f7',
-                      ['in', ['coalesce', ['get', 'cid'], ['get', 'id']], ['literal', onlyThem]], '#f43f5e', C.country];
+      const which = ['coalesce', CID, ID];
+      fill = ['case', isIn(which, both), '#a855f7', isIn(which, onlyThem), this.compare.plain ? C.country : '#f43f5e', C.country];
+    }
+    // the daily game: only the guesses are coloured, by how close they were
+    if (this.game) {
+      const g = Object.entries(this.game.colors); vc = g.map(([id]) => id); vs = [];
+      fill = g.length ? ['match', ['coalesce', CID, ID], ...g.flat(), C.country] : C.country;
     }
     // countries whose high-detail borders are loaded draw from the HD source, the rest from the simplified one
     const hd = [...this.hd.keys()];
-    const notHd = ['!', ['in', ['get', 'cid'], ['literal', hd]]];
-    this._filter('countries-visited', ['all', ['in', ['get', 'id'], ['literal', vc]], ['!', ['in', ['get', 'id'], ['literal', hd]]]]);
-    this._filter('countries-visited-hd', ['in', ['get', 'cid'], ['literal', vc]]);
-    this._filter('states-fill', ['all', ['in', ['get', 'id'], ['literal', vs]], notHd]);
-    this._filter('states-fill-hd', ['in', ['get', 'id'], ['literal', vs]]);
+    const notHd = notIn(CID, hd);
+    this._filter('countries-visited', ['all', isIn(ID, vc), notIn(ID, hd)]);
+    this._filter('countries-visited-hd', isIn(CID, vc));
+    this._filter('states-fill', ['all', isIn(ID, vs), notHd]);
+    this._filter('states-fill-hd', isIn(ID, vs));
     for (const l of ['countries-visited', 'countries-visited-hd']) m.setPaintProperty(l, 'fill-color', fill);
     for (const l of ['states-fill', 'states-fill-hd']) m.setPaintProperty(l, 'fill-color', C.state);
-    this._filter('landmark-glow', ['all', ZOOM_OK, ['in', ['get', 'id'], ['literal', vl]]]);
+    this._filter('landmark-glow', ['all', ZOOM_OK, isIn(ID, vl)]);
     // wishlist (hidden while comparing with a friend, or when switched off); places already visited drop off
-    const wishOn = store.settings.showWishlist !== false && !this.compare;
+    const wishOn = store.settings.showWishlist !== false && !this.compare && !this.game;
     const W = wishOn ? store.wishEntries() : [];
     const vcSet = new Set(vc), vsSet = new Set(vs);
     if (vs.length || W.some(([k]) => k.startsWith('s:'))) this.ensureStates();
@@ -323,33 +348,39 @@ export class WorldMap extends EventTarget {
     const ws = W.filter(([k]) => k.startsWith('s:')).map(([k]) => k.slice(2)).filter(s => !vsSet.has(s));
     const wl = W.filter(([k]) => k.startsWith('l:')).map(([k]) => k.slice(2)).filter(l => !store.has('l:' + l));
     const wci = W.filter(([k]) => k.startsWith('ci:') && !store.has(k));
-    const hdIds = [...this.hd.keys()];
     for (const part of ['-tint', '-hatch']) {
-      this._filter('wish-c' + part, ['all', ['in', ['get', 'id'], ['literal', wc]], ['!', ['in', ['get', 'id'], ['literal', hdIds]]]]);
-      this._filter('wish-c-hd' + part, ['in', ['get', 'cid'], ['literal', wc]]);
-      this._filter('wish-s' + part, ['all', ['in', ['get', 'id'], ['literal', ws]], ['!', ['in', ['get', 'cid'], ['literal', hdIds]]]]);
-      this._filter('wish-s-hd' + part, ['in', ['get', 'id'], ['literal', ws]]);
+      this._filter('wish-c' + part, ['all', isIn(ID, wc), notIn(ID, hd)]);
+      this._filter('wish-c-hd' + part, isIn(CID, wc));
+      this._filter('wish-s' + part, ['all', isIn(ID, ws), notHd]);
+      this._filter('wish-s-hd' + part, isIn(ID, ws));
     }
     for (const l of ['wish-c-tint', 'wish-c-hd-tint', 'wish-s-tint', 'wish-s-hd-tint']) m.setPaintProperty(l, 'fill-color', C.wish);
-    this._filter('wish-c-line', ['in', ['get', 'id'], ['literal', wc]]);
-    this._filter('wish-s-line', ['in', ['get', 'id'], ['literal', ws]]);
+    this._filter('wish-c-line', isIn(ID, wc));
+    this._filter('wish-s-line', isIn(ID, ws));
     for (const l of ['wish-c-line', 'wish-s-line']) m.setPaintProperty(l, 'line-color', C.wish);
-    this._filter('landmark-wish', ['all', ZOOM_OK, ['in', ['get', 'id'], ['literal', wl]]]);
+    this._filter('landmark-wish', ['all', ZOOM_OK, isIn(ID, wl)]);
     m.setPaintProperty('landmark-wish', 'circle-stroke-color', C.wish);
-    m.getSource('wish-cities').setData(fc(wci.filter(([, c]) => c.lat != null).map(([k, c]) => pt([c.lon, c.lat], { id: +k.slice(3), n: c.n, cid: c.c }))));
+    this._pins('wish-cities', wci.map(([k, c]) => [k.slice(3), c]));
     m.setPaintProperty('landmark-glow', 'circle-color', C.landmark);
-    m.setPaintProperty('landmarks', 'icon-opacity', ['case', ['in', ['get', 'id'], ['literal', vl]], 1, 0.82]);
-    m.getSource('visited-cities').setData(fc(store.cities().map(([id, c]) => pt([c.lon, c.lat], { id: +id, n: c.n, cid: c.c }))));
+    m.setPaintProperty('landmarks', 'icon-opacity', vl.length ? ['match', ID, [...new Set(vl)], 1, 0.82] : 0.82);
+    const pins = this.game || this.compare?.uid === 'link' ? [] : store.cities();
+    this._pins('visited-cities', pins);
     // hide the plain dot/label for cities already shown as pins
-    const ids = store.cities().map(([id]) => +id);
-    const notVisited = ['!', ['in', ['get', 'id'], ['literal', ids]]];
+    const notVisited = notIn(ID, pins.map(([id]) => +id).filter(Number.isSafeInteger));
     this._filter('city-dots', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
     this._filter('city-labels', ['all', ['>=', ['zoom'], ['get', 'mz']], notVisited]);
   }
-  /** City sights arrive after the map is up: add their pixel icons and put them on the map (zoomed in only). */
+  /** Give a pin layer its cities, but only when they changed: ticking a country has nothing to do with them. */
+  _pins(source, cities) {
+    const list = cities.filter(([, c]) => Number.isFinite(c.lat) && Number.isFinite(c.lon));
+    const sig = list.map(([id, c]) => id + c.n).join('|');
+    if (this._sent[source] === sig) return;
+    this._sent[source] = sig;
+    this.map.getSource(source).setData(fc(list.map(([id, c]) => pt([c.lon, c.lat], { id: +id, n: c.n, cid: c.c }))));
+  }
+  /** City sights arrive after the map is up: put them on it (zoomed in only). Their icons are drawn when first needed. */
   addSights() {
     const m = this.map; if (!m.getSource('landmarks')) return;
-    for (const key of new Set(SIGHTS.map(l => l.sprite))) if (!m.hasImage('lm-' + key)) this._addCanvasImage('lm-' + key, renderSprite(key, 4));
     m.getSource('landmarks').setData(fc([...LANDMARKS, ...SIGHTS].map(lmFeature)));
     this.refreshVisited();
   }
@@ -359,17 +390,20 @@ export class WorldMap extends EventTarget {
   /** setFilter, and switch the layer off while its filter can't match anything. Every drawn layer costs
    *  GPU time on each frame (a lot on phones and software renderers), even when it has nothing to show. */
   _filter(id, filter) {
-    this.map.setFilter(id, filter);
+    this.map.setFilter(id, filter, { validate: false });   // built above, never typed in: checking it cost more than using it
     this._empty[id] = matchesNothing(filter);
     this._syncVisibility(id);
   }
   _syncVisibility(id) {
     const m = this.map, layer = m.getLayer(id); if (!layer) return;
-    const userOff = (id === 'landmarks' || id === 'landmark-glow') && store.settings.showLandmarks === false;
+    // the daily game hides the wonders, or the answer would be on the map
+    const userOff = id.startsWith('landmark') && (this.game ? !(this.game.reveal && id === 'landmarks') : id !== 'landmark-wish' && store.settings.showLandmarks === false);
     const v = userOff || this._empty[id] || (layer.source === 'states-hd' && !this.hd.size) ? 'none' : 'visible';
     if (m.getLayoutProperty(id, 'visibility') !== v) m.setLayoutProperty(id, 'visibility', v);
   }
   setCompare(cmp) { this.compare = cmp; this.refreshVisited(); }
+  /** {colors: {cid: colour}, reveal} while the daily wonder is being played, null after. */
+  setGame(game) { this.game = game; for (const l of ['landmarks', 'landmark-glow', 'landmark-wish']) this._syncVisibility(l); this.refreshVisited(); }
   refreshColors() { this._makePins(); this.refreshVisited(); }
 
   // ---------- projection ----------
@@ -395,26 +429,33 @@ export class WorldMap extends EventTarget {
   }
 
   // ---------- cities ----------
-  _setCities() {
-    const seen = new Set(), feats = [];
-    for (const [, list] of this.loadedCityFeatures) for (const f of list) { seen.add(f.properties.id); feats.push(f); }
-    for (const [gid, n, cid, lat, lon, p, cap] of DATA.major) {
-      if (seen.has(gid)) continue;
-      feats.push(pt([lon, lat], { id: gid, n, cid, p, cap, mz: cap ? 2 : cityMinZoom(p, 0) }));
-    }
-    this.map.getSource('cities').setData(fc(feats));
+  /** The big cities of every country (or just these ones): always on the map. */
+  _majors(cids) {
+    return DATA.major.filter(r => !cids || cids.includes(r[2])).map(([gid, n, cid, lat, lon, p, cap]) => pt([lon, lat], { id: gid, n, cid, p, cap, mz: cap ? 2 : cityMinZoom(p, 0) }));
   }
+  _setCities() { this.map.getSource('cities').setData(fc(this._majors())); }
+  /** Put all the towns of these countries on the map. Only what changed is sent to the map's worker: it used to get the
+   *  full lists of up to 14 countries again (100,000 towns) for every new one. */
   async ensureCities(cids) {
-    const todo = cids.filter(c => !this.loadedCityFeatures.has(c) && DATA.meta.countries[c]?.ncities);
+    const todo = cids.filter(c => !this.townIds.has(c) && DATA.meta.countries[c]?.ncities);
     if (!todo.length) return;
+    const add = [], remove = [];
+    for (const c of todo) this.townIds.set(c, []);       // asked for: a second call mustn't fetch them again
     await Promise.all(todo.map(async cid => {
-      const d = await loadCountryCities(cid);
-      this.loadedCityFeatures.set(cid, d.cities.map(([gid, n, lat, lon, p, si, flag]) =>
-        pt([lon, lat], { id: gid, n, cid, sid: si >= 0 ? d.states[si][0] : '', p, cap: flag === 2 ? 1 : 0, mz: cityMinZoom(p, flag) })));
+      const d = await loadCountryCities(cid).catch(e => { this.townIds.delete(cid); throw e; });
+      if (!this.townIds.has(cid)) return;
+      this.townIds.set(cid, d.cities.map(c => c[0]));
+      for (const [gid, n, lat, lon, p, si, flag] of d.cities)
+        add.push(pt([lon, lat], { id: gid, n, cid, sid: si >= 0 ? d.states[si][0] : '', p, cap: flag === 2 ? 1 : 0, mz: cityMinZoom(p, flag) }));
     }));
-    // keep memory bounded
-    while (this.loadedCityFeatures.size > 14) this.loadedCityFeatures.delete(this.loadedCityFeatures.keys().next().value);
-    this._setCities();
+    // keep memory bounded: the countries visited longest ago go back to their big cities only
+    const old = [...this.townIds.keys()].slice(0, Math.max(0, this.townIds.size - 14)).filter(c => !cids.includes(c));
+    for (const c of old) { remove.push(...this.townIds.get(c)); this.townIds.delete(c); }
+    this._change('cities', { remove, add: old.length ? [...this._majors(old), ...add] : add });
+  }
+  /** Add and take out some of a source's features, leaving the rest where they are. */
+  _change(source, { remove, add }) {
+    if (remove.length || add.length) this.map.getSource(source).updateData({ remove, add });
   }
   _autoLoadCities() {
     const m = this.map;
@@ -427,14 +468,19 @@ export class WorldMap extends EventTarget {
   }
   /** Load full-resolution Natural Earth state/province polygons for these countries. */
   async ensureDetail(cids) {
-    const todo = cids.filter(c => !this.hd.has(c) && DATA.meta.countries[c]?.nstates);
+    const busy = this._hdBusy ||= new Set();
+    const todo = cids.filter(c => !this.hd.has(c) && !busy.has(c) && DATA.meta.countries[c]?.nstates);
     if (!todo.length) return;
+    const add = [], remove = [];
     await Promise.all(todo.map(async cid => {
-      try { const d = await fetch(`data/detail/${cid}.json`).then(r => r.ok ? r.json() : null); if (d) this.hd.set(cid, d.features); }
+      busy.add(cid);
+      try { const d = await fetch(`data/detail/${cid}.json`).then(r => r.ok ? r.json() : null); if (d) { this.hd.set(cid, d.features.map(f => f.properties.id)); add.push(...d.features); } }
       catch { /* fall back to simplified borders */ }
+      busy.delete(cid);
     }));
-    while (this.hd.size > 16) this.hd.delete(this.hd.keys().next().value);
-    this.map.getSource('states-hd').setData(fc([...this.hd.values()].flat()));
+    if (!add.length) return;
+    for (const c of [...this.hd.keys()].slice(0, Math.max(0, this.hd.size - 16))) if (!cids.includes(c)) { remove.push(...this.hd.get(c)); this.hd.delete(c); }
+    this._change('states-hd', { remove, add });
     for (const l of this.map.getStyle().layers) if (l.source === 'states-hd') this._syncVisibility(l.id);
     this.refreshVisited();
   }
@@ -450,7 +496,7 @@ export class WorldMap extends EventTarget {
       const c = this._countryAtPoint(e.point);
       const s = z >= 3 ? this._stateAtPoint(e.point) : '';
       if (c !== hoverC) { hoverC = c; this._filter('countries-hover', ['==', ['get', 'id'], c]); }
-      if (s !== hoverS) { hoverS = s; this._filter('states-hover', ['all', ['==', ['get', 'id'], s], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]); this._filter('states-hover-hd', ['==', ['get', 'id'], s]); }
+      if (s !== hoverS) { hoverS = s; this._filter('states-hover', ['all', ['==', ['get', 'id'], s], notIn(CID, [...this.hd.keys()])]); this._filter('states-hover-hd', ['==', ['get', 'id'], s]); }
       m.getCanvas().style.cursor = top.length || c ? 'pointer' : '';
       this.dispatchEvent(new CustomEvent('hover', { detail: { country: c, state: s, point: e.point, feature: top[0] } }));
     });
@@ -493,24 +539,48 @@ export class WorldMap extends EventTarget {
     const cid = sel?.type === 'country' ? sel.id : sel?.type === 'state' ? DATA.meta.states[sel.id]?.cid : '';
     this._filter('sel-country', ['==', ['get', 'id'], sel?.type === 'country' ? sel.id : '']);
     this._filter('sel-state', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
-    if (cid) this.ensureCities([cid]).catch(console.warn);
+    if (cid && !this.game) this.ensureCities([cid]).catch(console.warn);
     if (sel?.type === 'state') this.ensureStates();
-    this._filter('sel-state', ['all', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : ''], ['!', ['in', ['get', 'cid'], ['literal', [...this.hd.keys()]]]]]);
+    this._filter('sel-state', ['all', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : ''], notIn(CID, [...this.hd.keys()])]);
     this._filter('sel-state-hd', ['==', ['get', 'id'], sel?.type === 'state' ? sel.id : '']);
   }
 
   // ---------- camera ----------
   fitBBox(b, opts = {}) {
-    // map padding (side panel) is already applied; this padding is added on top of it
+    // Alaska, Fiji and a few others straddle the date line, so their box runs the whole way round: go to their middle instead
+    if (b[2] - b[0] > 170 && opts.label) return this._fly({ center: opts.label, zoom: opts.maxZoom > 7 ? 3.4 : 2.4 });
     const small = this.container.clientWidth <= 820;
     const pad = small ? 16 : 40;
-    const bounds = [[b[0], b[1]], [b[2], b[3]]];
-    const cam = this.map.cameraForBounds(bounds, { padding: pad, maxZoom: opts.maxZoom || 9 });
-    if (cam) this.map.flyTo({ ...cam, speed: 1.4, ...opts, maxZoom: undefined });
-    else this.map.flyTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: 4, speed: 1.4 });
+    const m = this.map, bounds = [[b[0], b[1]], [b[2], b[3]]], was = m.getPadding();
+    m.stop(); m.setPadding(this.panelPad);              // measure for the space that will be free, then start from where we are
+    const cam = m.cameraForBounds(bounds, { padding: pad, maxZoom: opts.maxZoom || 9 });
+    m.setPadding(was);
+    if (cam) this._fly(cam);
+    else this._fly({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: 4 });
   }
-  flyTo(lon, lat, zoom = 8) {
-    this.map.flyTo({ center: [lon, lat], zoom, speed: 1.4, padding: this.panelPad });
+  flyTo(lon, lat, zoom = 8) { this._fly({ center: [lon, lat], zoom }); }
+  /** Show several places at once: [[lon, lat]]. When they are too far apart for one side of the globe, the middle of them. */
+  fitPoints(points, opts) {
+    if (!points.length) return;
+    const lats = points.map(p => p[1]), lons = points.map(p => p[0]).sort((a, b) => a - b);
+    // the shortest stretch of the globe that holds them all: everything except the widest empty gap (Tokyo and Los Angeles
+    // are neighbours across the Pacific)
+    let gap = lons[0] + 360 - lons.at(-1), west = lons[0], east = lons.at(-1);
+    for (let i = 1; i < lons.length; i++) if (lons[i] - lons[i - 1] > gap) { gap = lons[i] - lons[i - 1]; west = lons[i]; east = lons[i - 1] + 360; }
+    const s = Math.min(...lats), n = Math.max(...lats);
+    if (east - west > 100 || n - s > 100) return this._fly({ center: [((west + east) / 2 + 540) % 360 - 180, Math.max(-50, Math.min(50, (s + n) / 2))], zoom: this._worldZoom() });
+    this.fitBBox([west, s, east, n], { maxZoom: 5.5, ...opts });
+  }
+  /** Back out to the whole world, facing the person's own side of it. */
+  worldView() {
+    const proj = store.settings.projection;
+    this._fly({ center: startCenter(proj), zoom: this._worldZoom(), speed: 1.6 });
+  }
+  /** The zoom that shows the whole world, smaller on a phone when a card takes up the lower half. */
+  _worldZoom() {
+    const proj = store.settings.projection, z = worldZoom(proj, this.container), p = this.panelPad;
+    if (proj !== 'globe' || !p || this.container.clientWidth > 820) return z;
+    return Math.max(0, Math.min(z, z + Math.log2(Math.max(80, this.container.clientHeight - p.top - p.bottom) / 310)));
   }
 
   showPopup(lngLat, html, onOpen) {
@@ -543,6 +613,22 @@ export function worldZoom(proj, el) {
   if (proj === 'globe') return w <= 480 ? 0.95 : w <= 820 ? 1.2 : w < 1200 ? 1.35 : 1.75;
   return Math.max(0, Math.log2((w - (w > 820 ? Math.min(440, w * 0.38) + 20 : 0)) / 512) - 0.05);
 }
+/** Where the globe faces when it opens: their home, else the middle of the places they've been, else roughly where they
+ *  are, going by the clock's time zone. It used to open on Africa for everyone, with their own places round the back. */
+function startCenter(proj) {
+  if (proj === 'mercator') return [10, 25];
+  const h = store.home; if (h) return [h.lon, clampLat(h.lat)];
+  let x = 0, y = 0, z = 0;
+  for (const id of store.visitedCountries()) {
+    const c = DATA.meta.countries[id]?.label; if (!c) continue;
+    const [a, b] = [c[0] * Math.PI / 180, c[1] * Math.PI / 180];
+    x += Math.cos(b) * Math.cos(a); y += Math.cos(b) * Math.sin(a); z += Math.sin(b);
+  }
+  if (Math.hypot(x, y, z) > 0.2) return [Math.atan2(y, x) * 180 / Math.PI, clampLat(Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI)];
+  const yr = new Date().getFullYear(), off = Math.max(new Date(yr, 0, 1).getTimezoneOffset(), new Date(yr, 6, 1).getTimezoneOffset());
+  return [Math.max(-120, Math.min(150, -off / 4)), 25];
+}
+const clampLat = lat => Math.max(-35, Math.min(45, lat));
 function fc(features) { return { type: 'FeatureCollection', features }; }
 function pt(coords, properties) { return { type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties }; }
 function graticule() {

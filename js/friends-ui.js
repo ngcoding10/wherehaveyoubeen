@@ -218,8 +218,8 @@ export class FriendsUI {
     bar.innerHTML = `<span><i class="sw both"></i>Both</span><span><i class="sw you"></i>Only you</span><span><i class="sw them"></i>Only @${esc(f.username)}</span><button id="cmp-exit" aria-label="Stop comparing">✕</button>`;
     bar.hidden = false;
     $('#cmp-exit').onclick = () => { this.exitCompare(); if (this.ui.tab === 'friends') this.ui.renderPanel(); };
-    this.ui.map.map.flyTo({ center: [10, 25], zoom: this.ui.isPhone() ? 0.95 : 1.6, speed: 1.6 });
     if (this.ui.isPhone()) this.ui.setSheet('peek');
+    this.ui.map.worldView();
   }
   exitCompare() { this.ui.map.setCompare(null); $('#compare-bar').hidden = true; }
 

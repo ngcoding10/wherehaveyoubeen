@@ -179,6 +179,7 @@
   <div class="sheet" id="quick-sheet" role="dialog" aria-modal="true" aria-label="Quick add places" hidden>
     <div class="sheet-card quick-card">
       <div class="sheet-head"><h2>QUICK ADD</h2><button class="x" data-close aria-label="Close">✕</button></div>
+      <button class="pix-btn small" id="quick-tick">✓ Tick countries off a list instead</button>
       <p class="muted">Type the places you've been, separated by commas or new lines. Cities, states, countries and wonders all work, e.g. <i>London, Beijing, Miami, Paris, Texas, Japan, Eiffel Tower</i>.</p>
       <div class="seg qmode" role="group" aria-label="Add to"><button data-qm="been" class="active">✓ Been there</button><button data-qm="wish">☆ Wishlist</button></div>
       <textarea id="quick-text" rows="5" aria-label="Places you have been" placeholder="London, Beijing, Miami&#10;Kyoto, Japan&#10;Bali&#10;Machu Picchu"></textarea>
@@ -191,6 +192,11 @@
   <!-- cities & sights after stamping a country -->
   <div class="sheet" id="trip-sheet" role="dialog" aria-modal="true" aria-label="Cities and sights you visited" hidden>
     <div class="sheet-card trip-card" id="trip-card"></div>
+  </div>
+
+  <!-- tick countries off a list (js/tick.js fills it) -->
+  <div class="sheet" id="tick-sheet" role="dialog" aria-modal="true" aria-label="Tick countries off a list" hidden>
+    <div class="sheet-card trip-card" id="tick-card"></div>
   </div>
 
   <!-- share: a picture or a link (js/share.js fills it) -->

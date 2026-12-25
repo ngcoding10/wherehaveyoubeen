@@ -158,6 +158,19 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('a list with commas is one place each, and the right ones', ['Paris', 'Rome', 'Köln'].every(n => names.includes(n)) && !it['c:CO'] && it['c:ES'] && it['c:GR'], names.join() + ' ' + Object.keys(it).join());
     await v.end();
   };
+  tests['tick: countries off a list'] = async t => {
+    const v = await visitor(t); let p = await v.open(); await p.tap('#quick-fab'); await p.tap('#quick-tick'); await p.waitForSelector('#tick-list .ck');
+    t.check('the list opens without the keyboard', await p.evaluate(() => !document.activeElement.matches('input, textarea')));
+    for (const c of ['DZ', 'EG', 'KE']) await p.tap(`#tick-list [data-c=${c}]`);
+    t.check('each tap is saved at once', (await v.items(p)).join() === 'c:DZ,c:EG,c:KE'); await p.tap('#tick-list [data-c=EG]'); await v.shot(p, 'tick');
+    t.check('a second tap takes it off, and the count follows', (await v.items(p)).join() === 'c:DZ,c:KE' && /2 of 195/.test(await p.textContent('#tick-n')));
+    await p.fill('#tick-q', 'uk'); t.check('the box finds short names', await p.isVisible('#tick-list [data-c=GB]') && !(await p.isVisible('#tick-list [data-c=KE]'))); await p.tap('#tick-list [data-c=GB]');
+    t.check('rows are big enough for a thumb', (await p.locator('#tick-list [data-c=GB]').boundingBox()).height >= 44);
+    await p.tap('#tick-done'); t.check('Done shows them on the map', !(await p.isVisible('#tick-sheet')) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
+    const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open(); await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck');
+    for (const c of ['JP', 'ID', 'FR']) await p.tap(`#tick-list [data-c=${c}]`);
+    t.check('a country with notes or places in it can\'t be un-ticked by accident', await w.saved(p) === OLD); await w.end();
+  };
   tests['back button: closes a sheet'] = async t => {
     const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.keyboard.press('Escape');
     t.check('Escape (Back on Android) closes it and leaves the map', !(await p.isVisible('#quick-sheet')) && await p.isVisible('#quick-fab')); await v.end();
@@ -193,6 +206,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     await p.fill('#search', 'uk'); await p.waitForSelector('.sr-item'); t.check('short names work', /United Kingdom/.test(await p.locator('.sr-item').first().textContent()));
     await p.keyboard.press('Enter'); await p.waitForSelector('#g-go'); await v.shot(p, 'daily-desk'); t.check('picking one doesn\'t guess it yet', !(await p.locator('.g-tries li').count())); await p.keyboard.press('Enter'); t.check('it can be played with the keyboard alone', await until(async () => await p.locator('.g-tries li').count() === 1));
     await p.keyboard.press('Escape'); t.check('Escape closes it', await until(async () => !(await p.$('#daily'))));
+    t.check('nothing on the screen covers anything else', await p.evaluate(() => { const r = ['#daily-btn', '.legend', '#ribbon', '.map-ctrls', '#panel', '.maplibregl-ctrl-attrib'].map(s => document.querySelector(s)?.getBoundingClientRect()).filter(x => x?.width); return r.every((a, i) => r.every((b, j) => i === j || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)); }));
     await v.end();
   };
   tests['share: the picture'] = async t => {

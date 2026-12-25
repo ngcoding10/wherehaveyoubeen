@@ -232,7 +232,7 @@ body.gaming .panel, body.gaming .fab, body.gaming .daily-btn, body.gaming .ribbo
 
 /* ============ legend ============ */
 .ribbon:empty, .legend:empty { display: none; }
-.legend { position: fixed; z-index: 9; left: 12px; bottom: 34px; padding: 10px 12px; font-size: 12px; display: grid; gap: 6px; }
+.legend { position: fixed; z-index: 9; left: 12px; bottom: 92px; padding: 10px 12px; font-size: 12px; display: grid; gap: 6px; }
 .legend .lg { display: flex; align-items: center; gap: 8px; }
 .legend .sw { width: 14px; height: 14px; box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); }
 .legend .lg-title { font-family: var(--pix); font-size: 8px; color: var(--ink-3); letter-spacing: 1px; margin-bottom: 2px; }
@@ -578,6 +578,8 @@ body.gaming .panel, body.gaming .fab, body.gaming .daily-btn, body.gaming .ribbo
   .ck .nm:focus-visible { outline: none; }
   .ck:has(> .nm:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 }
+.tick-list h3 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; margin: 0; padding: 12px 8px 8px; background: var(--bg); font-size: 14px; } .tick-list h3 span { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tick-list .flag { width: 24px; height: 18px; flex: none; } .tick-list [hidden] { display: none; } #tick-n b { font-family: var(--pix); font-size: 14px; } #tick-n { font-size: 14px; color: var(--ink-2); } #quick-tick { margin: 4px 0 2px; }
 .trip-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding-top: 12px; margin-top: 8px; box-shadow: 0 -2px 0 var(--line); }
 .trip-foot .trip-gap { flex: 1; }
 .trip-foot [hidden] { display: none; }

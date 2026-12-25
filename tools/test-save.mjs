@@ -135,11 +135,22 @@ console.log('\n— map link');
   const got = L.decode(new URL(link).hash, known); check('and does hold the countries and the wishlist', ['PE', 'JP', 'FR', 'ID', 'SOL'].every(c => got.been.includes(c)) && got.wish.join() === 'NZ', JSON.stringify(got));
 }
 
+console.log('\n— ticking countries off a list');
+{
+  const { DATA, UN195, fixContinents } = await import('../js/data.js'), { store } = await import('../js/store.js'), { groups, keptBy } = await import('../js/tick.js'), { computeStats } = await import('../js/stats.js');
+  fixContinents(DATA.meta.countries); const g = Object.fromEntries(groups()), listed = Object.entries(g).filter(([n]) => !n.startsWith('Territories')).flatMap(([, l]) => l);
+  same('all 195 countries are on it once, under a continent', listed.slice().sort(), [...UN195].sort());
+  check('Africa has 54', g.Africa.length === 54, g.Africa.length);
+  check('and the continents in Stats add up to 195 as well', Object.entries(computeStats().byCont).filter(([n]) => n !== 'Antarctica').reduce((a, [, c]) => a + c.total, 0) === 195);
+  store.book.items = { 'c:FR': { t: 1, m: 1, note: 'x' }, 'c:IT': { t: 1, m: 1 }, 'c:ES': { t: 1, m: 1, d: '2024-01' }, 'ci:1': { n: 'Lima', c: 'PE', lat: 0, lon: 0 } }; store._touch();
+  check('only a plain tick can be taken off there', keptBy('FR') && keptBy('ES') && keptBy('PE') && !keptBy('IT'));
+}
+
 console.log('\n— files');
 {
   const seen = new Set(), walk = f => { if (seen.has(f)) return; seen.add(f); for (const [, d] of file('js/' + f).matchAll(/^\s*(?:import|export)\s[^'"()]*?from\s+'\.\/([\w-]+\.js)'/gm)) if (d) walk(d); };
   walk('main.js'); check('the modules the app starts with are found', seen.size > 15 && seen.has('store.js') && seen.has('ui.js'), [...seen].join());
-  for (const f of ['daily.js', 'share.js', 'maplink.js', 'offline.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
+  for (const f of ['daily.js', 'tick.js', 'share.js', 'maplink.js', 'offline.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
   const js = readdirSync(new URL('js/', ROOT)), more = [...file('js/offline.js').matchAll(/'js\/([\w-]+\.js)'/g)].map(m => m[1]);
   check('the offline list names real files', more.length > 3 && more.every(f => js.includes(f)), more.filter(f => !js.includes(f)).join());
   const { KNOWN } = await import('../js/known-places.js'), meta = JSON.parse(file('data/meta.json'));

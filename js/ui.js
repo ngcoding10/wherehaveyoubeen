@@ -489,6 +489,7 @@ export class UI {
   async lazy(load, what) { try { return await load(); } catch (e) { console.warn(e); this.toast(`Couldn’t open ${what}. Check your connection and try again.`, 4000); } }
   openDaily(opts) { return this.lazy(async () => (await import('./daily.js')).openDaily(this, opts), 'the daily wonder'); }
   openShare() { return this.lazy(async () => (await import('./share.js')).openShare(this), 'the share page'); }
+  openTick() { return this.lazy(async () => (await import('./tick.js')).openTick(this), 'the list'); }
   openMapLink() { return this.lazy(async () => (await import('./maplink.js')).openMapLink(this), 'that map'); }
   /** Call fn when Back is pressed on Android (or Escape). Returns how to stop listening, or null where the browser can't say. */
   onBack(fn) { try { const w = new CloseWatcher(); w.onclose = fn; return () => w.destroy(); } catch { return null; } }
@@ -815,7 +816,7 @@ export class UI {
     body.innerHTML = `
       <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? 'Welcome back, traveler' : 'Start your logbook'}</h2></div>
       <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
-      <div class="row-btns"><button class="pix-btn small primary" id="w-quick">＋ Quick add many places</button><button class="pix-btn small" id="w-locate">📍 Check in where I am</button><button class="pix-btn small ghost" id="w-search">🔎 Search</button></div>
+      <div class="row-btns"><button class="pix-btn small primary" id="w-tick">✓ Tick countries off a list</button><button class="pix-btn small" id="w-quick">＋ Type places</button><button class="pix-btn small" id="w-locate">📍 Check in where I am</button><button class="pix-btn small ghost" id="w-search">🔎 Search</button></div>
       ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
       <div class="p-sec"><h3>DAILY WONDER${daily.streak ? ` <span>${daily.streak} day streak</span>` : ''}</h3>
         <button class="lm-chip daily-card" id="w-daily"><canvas data-sprite="${lmById(daily.id)?.sprite || 'ruins'}" style="width:72px;height:72px"></canvas>
@@ -824,6 +825,7 @@ export class UI {
       <div class="p-sec"><h3>TIPS</h3><p class="muted">• Switch between the globe and a flat map with the globe/map button.<br>• Tap ☆ on any place to add it to your wishlist.<br>• Sign in with Google to sync your logbook across devices and compete with friends.</p></div>`;
     $('#w-locate').onclick = () => this.locate();
     $('#w-quick').onclick = () => this.openQuick();
+    $('#w-tick').onclick = () => this.openTick();
     $('#w-search').onclick = () => $('#search').focus();
     $('#w-daily').onclick = () => this.openDaily();
     if ($('#w-share')) $('#w-share').onclick = () => this.openShare();
@@ -882,8 +884,8 @@ export class UI {
   renderBeen(body, sw) {
     const cs = store.visitedCountries();
     if (!cs.length && !store.landmarks().length) {
-      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Tap a country on the map to stamp your first one, or add a whole list at once.</p><button class="pix-btn primary small" id="lb-quick">＋ Quick add places</button></div>`;
-      $('#lb-quick').onclick = () => this.openQuick();
+      body.innerHTML = sw + `<div class="empty"><canvas data-icon="plane" style="width:84px;height:66px"></canvas><p>Your logbook is empty.<br>Tap a country on the map to stamp your first one, or add a whole list at once.</p><div class="row-btns"><button class="pix-btn primary small" id="lb-tick">✓ Tick countries off a list</button><button class="pix-btn small" id="lb-quick">＋ Type places</button></div></div>`;
+      $('#lb-quick').onclick = () => this.openQuick(); $('#lb-tick').onclick = () => this.openTick();
       return;
     }
     const nameOf = cid => country(cid)?.name || cid;   // an id from a newer or damaged backup may not be on our map
@@ -1228,6 +1230,7 @@ export class UI {
     if (!this._quickWired) {
       this._quickWired = true;
       $$('[data-qm]').forEach(b => b.onclick = () => this.setQuickMode(b.dataset.qm));
+      $('#quick-tick').onclick = () => { this.closeSheet($('#quick-sheet')); this.openTick(); };
       $('#quick-find').onclick = () => this.runQuick();
       $('#quick-text').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this.runQuick(); };
       $('#quick-add').onclick = () => this.addQuick();
@@ -1446,6 +1449,7 @@ export class UI {
     (focusSel && $(focusSel, el) || $('button, input, textarea, select', el))?.focus();
   }
   closeSheet(el) {
+    if (!el.hidden) el.dispatchEvent(new Event('closed'));
     el.hidden = true;
     this._back?.destroy(); this._back = null;
     if (this._sheetOpener?.isConnected) this._sheetOpener.focus();

@@ -22,8 +22,11 @@ export function loadCountries() {
   }).catch(e => { countriesPromise = null; throw e; });
   return countriesPromise;
 }
+/** The map data files three island nations under "Seven seas", so they counted for no continent (tools/build_pages.mjs does the same). */
+export function fixContinents(countries) { for (const [id, cont] of [['MV', 'Asia'], ['MU', 'Africa'], ['SC', 'Africa']]) if (countries[id]) countries[id].cont = cont; }
 export async function loadCore() {
   const [meta, major] = await Promise.all([fetchJSON('data/meta.json'), fetchJSON('data/cities_major.json')]);
+  fixContinents(meta.countries);
   Object.assign(DATA, { meta, major });
   return DATA;
 }

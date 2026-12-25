@@ -20,6 +20,8 @@ const RANKS = [[0, 'Armchair Explorer', 'Every journey starts with one click.'],
   [3, 'Tourist', 'You know where the good snacks are.'], [6, 'Traveler', 'Packing is muscle memory now.'], [12, 'Explorer', 'Off the beaten path.'],
   [25, 'Globetrotter', 'Jet lag is a lifestyle.'], [50, 'Voyager', 'A quarter of the planet!'], [80, 'World Nomad', 'Home is wherever the Wi-Fi is.'],
   [120, 'Legend', 'Airlines know you by name.'], [195, 'Completionist', 'You have been everywhere, man.']];
+/** The title for this many countries: the same one in Stats, on the passport and in the welcome line. */
+const rankOf = un => [...RANKS].reverse().find(([n]) => un >= n);
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 export class UI {
@@ -815,7 +817,7 @@ export class UI {
     const recent = store.placeEntries().sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).slice(0, 8);
     const daily = today();
     body.innerHTML = `
-      <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? 'Welcome back, traveler' : 'Start your logbook'}</h2></div>
+      <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? `Welcome back, ${esc(rankOf(this.computeStats().un)[1].toLowerCase())}` : 'Start your logbook'}</h2></div>
       <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
       <div class="row-btns"><button class="pix-btn small primary" id="w-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="w-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button><button class="pix-btn small" id="w-locate">${ICON.locate}Check in where I am</button><button class="pix-btn small ghost" id="w-search">${ICON.search}Search</button></div>
       ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
@@ -932,8 +934,8 @@ export class UI {
   renderPassport(body) {
     const cs = store.placeEntries().filter(([k]) => k.startsWith('c:')).sort((a, b) => (sortDate(a[1]) - sortDate(b[1])));
     const lms = store.landmarks().filter(isWonder);
-    const name = cloud.user?.name || 'Traveler';
-    body.innerHTML = `<div class="pp-cover"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><div class="t">PASSPORT</div><div class="s">${esc(name)} · ${cs.length} ${cs.length === 1 ? 'stamp' : 'stamps'}</div></div>
+    const who = [cloud.user?.name, rankOf(this.computeStats().un)[1]].filter(Boolean).join(' · ');
+    body.innerHTML = `<div class="pp-cover"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><div class="t">PASSPORT</div><div class="s">${esc(who)} · ${cs.length} ${cs.length === 1 ? 'stamp' : 'stamps'}</div></div>
       ${cs.length ? '<div class="row-btns"><button class="pix-btn small" id="pp-share">Share my map</button></div>' : ''}
       <div class="passport"><div class="passport-head"><span>VISAS / ENTRIES</span><span>${cs.length}</span></div>
       ${cs.length ? `<div class="stamps">${cs.map(([k, v], i) => `<div class="stamp" data-sel="country:${k.slice(2)}:" title="${esc(country(k.slice(2))?.name || k.slice(2))}">${stampSVG(k.slice(2), v, i)}</div>`).join('')}</div>`
@@ -1017,7 +1019,7 @@ export class UI {
   // ---- stats ----
   renderStats(body) {
     const st = this.computeStats();
-    const r = [...RANKS].reverse().find(([n]) => st.un >= n);
+    const r = rankOf(st.un);
     const next = RANKS.find(([n]) => n > st.un);
     body.innerHTML = `<div class="rank"><canvas data-icon="star" style="width:60px;height:54px"></canvas><div><div class="t">${esc(r[1].toUpperCase())}</div><div class="s">${esc(r[2])}${next ? ` ${next[0] - st.un} more ${next[0] - st.un === 1 ? 'country' : 'countries'} to <b>${esc(next[1])}</b>.` : ''}</div></div></div>
       <div class="row-btns"><button class="pix-btn small primary" id="st-share">Share my map</button></div>

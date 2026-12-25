@@ -124,6 +124,17 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('the hint in the search box fits', await p.evaluate(() => { const i = document.querySelector('#search'), c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(i).font; const s = getComputedStyle(i); return c.measureText(i.placeholder).width < i.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }));
     await v.end();
   };
+  tests['titles: the same one everywhere'] = async t => {
+    const all = 'FR IT ES PT DE NL BE CH AT GR JP TH US MX PE EG'.split(' '), book = n => JSON.stringify({ items: Object.fromEntries(all.slice(0, n).map(c => ['c:' + c, { t: 1, m: 1 }])), removed: {} });
+    const read = async p => { const tab = x => p.evaluate(x => window.__app.ui.setTab(x), x); await tab('stats'); const stats = await p.textContent('.rank .t'); await tab('passport'); const pass = await p.textContent('.pp-cover .s'); await tab('explore'); return [stats, pass, await p.textContent('#panel-body .p-title h2')].map(s => s.trim().toLowerCase()); };
+    for (const [n, title] of [[1, 'day tripper'], [6, 'traveler'], [16, 'explorer']]) {
+      const v = await visitor(t, { dev: DESK, seed: { [KEY]: book(n) } }), p = await v.open(), [stats, pass, hello] = await read(p);
+      t.check(`${n} ${n === 1 ? 'country' : 'countries'}: ${title} in Stats, on the passport and in the welcome`, stats === title && pass.startsWith(title + ' · ') && hello === 'welcome back, ' + title, [stats, pass, hello].join(' | '));
+      t.check('looking changes nothing in the save', await v.saved(p) === book(n)); await v.end();
+    }
+    const v = await visitor(t, { dev: DESK, cloud: true, seed: { [KEY]: book(16) } }), p = await v.open(); await until(() => p.evaluate(() => window.__cloud?.calls.length > 1));
+    const pass = (await read(p))[1]; t.check('signed in, the passport has the name and the title', pass.startsWith('test · explorer · 16'), pass); await v.end();
+  };
   tests['old save: opened, used and reloaded'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open();
     t.check('opening it changes nothing', await v.saved(p) === OLD);

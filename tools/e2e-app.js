@@ -152,6 +152,8 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     const v = await visitor(t, { dev: DESK, cloud: true, seed: { [KEY]: book(16) } }), p = await v.open(); await until(() => p.evaluate(() => window.__cloud?.calls.length > 1));
     const pass = (await read(p))[1]; t.check('signed in, the passport has the name and the title', pass.startsWith('test · explorer · 16'), pass); await v.end();
   };
+  /** pick a date in the two menus: "2019-10", "2019" or '' */
+  const setDate = async (p, box, d) => { const [y, m = ''] = d.split('-'); await p.selectOption(`${box} .when-y`, y); if (y) await p.selectOption(`${box} .when-m`, m); }, picked = (p, box) => p.$$eval(`${box} select`, l => l.map(s => s.value).filter(Boolean).join('-'));
   tests['years: months, years and the year picture'] = async t => {
     const at = (d, more = {}) => ({ ...more, ...(d ? { d } : {}), t: 1764100000000, m: 1764100000000 }), items = { 'c:FR': at('2019-04'), 'c:JP': at(), 'c:TH': at(), 'c:PE': at(), 'ci:3936456': at('', { n: 'Lima', c: 'PE', s: '', lat: -12.04, lon: -77.03, p: 7737002 }), 'ci:3530597': at('2026-02', { n: 'Mexico City', c: 'MX', s: '', lat: 19.43, lon: -99.13, p: 12294193 }) };
     const v = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items, removed: {}, home: null, updated: 1 }) } }), get = async (p, k) => JSON.parse(await v.saved(p)).items[k], ui = (p, f) => p.evaluate(`window.__app.ui.${f}`);
@@ -159,11 +161,10 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     const stamp = c => p.textContent(`.stamp[data-sel^="country:${c}"] svg`);
     t.check('a stamp shows the month they were there, or no date: never the day it was ticked', /APR 2019/.test(await stamp('FR')) && !/20\d\d/.test(await stamp('JP')), await stamp('JP'));
     await p.click('#pp-dates'); await p.waitForSelector('.dt');
-    t.check('the list has every country, the ones without a month first', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join() === 'JP,PE,TH,FR,MX', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join());
-    await p.fill('.dt[data-c=JP] input', '2019-10'); t.check('a month is saved as it is picked', await until(async () => (await get(p, 'c:JP')).d === '2019-10', 3000));
-    await p.click('.dt[data-c=TH] .dt-same'); t.check('the next country can take the same month in one tap', (await get(p, 'c:TH')).d === '2019-10' && await p.inputValue('.dt[data-c=TH] input') === '2019-10');
-    await p.locator('.dt[data-c=PE] input').evaluate(e => { e.value = '2099-01'; e.dispatchEvent(new Event('input', { bubbles: true })); e.focus(); e.blur(); });
-    t.check('a month that hasn\'t happened yet is turned down', await until(() => p.evaluate(() => document.querySelector('.dt[data-c=PE]').classList.contains('bad'))) && !(await get(p, 'c:PE')).d); await v.shot(p, 'dates');
+    t.check('the list has every country, the ones without a date first', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join() === 'JP,PE,TH,FR,MX', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join());
+    await setDate(p, '.dt[data-c=JP]', '2019-10'); t.check('a month is saved as it is picked', await until(async () => (await get(p, 'c:JP')).d === '2019-10', 3000));
+    await p.click('.dt[data-c=TH] .dt-same'); t.check('the next country can take the same month in one tap', (await get(p, 'c:TH')).d === '2019-10' && await picked(p, '.dt[data-c=TH]') === '2019-10');
+    t.check('no month without a year', await p.isDisabled('.dt[data-c=PE] .when-m') && !(await get(p, 'c:PE')).d); await v.shot(p, 'dates');
     t.check('nothing else about the places changed', await (async () => { const now = JSON.parse(await v.saved(p)).items; for (const k of ['c:JP', 'c:TH']) { delete now[k].d; now[k].m = items[k].m; } return JSON.stringify(now) === JSON.stringify(items); })());
     await p.click('#dates-done'); await ui(p, 'setTab("stats")');
     t.check('Stats has a line for each year', await until(async () => (await p.$$eval('.yr', l => l.map(e => e.textContent))).join() === '20261,20193'), (await p.$$eval('.yr', l => l.map(e => e.textContent))).join());
@@ -174,16 +175,47 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     await p.click('#share-card [data-year="0"]'); t.check('one tap goes back to the whole map', await until(async () => /Your map: 5 countries, 2 cities/.test(await alt())), await alt());
     await p.reload(); await v.start(p); t.check('the months are there on the next visit', (await get(p, 'c:TH')).d === '2019-10'); await v.end();
   };
+  tests['years: just the year'] = async t => {
+    // an old save, then a year with no month in every place that asks
+    const items = { 'c:FR': { d: '2019-04', note: 'Bread', t: 1764100000000, m: 1764100000000 }, 'c:JP': { t: 1764100000000, m: 1764100000000 }, 'c:PE': { t: 1764100000000, m: 1764100000000 } }, before = JSON.stringify({ items, removed: {}, home: null, updated: 1 });
+    const v = await visitor(t, { dev: DESK, seed: { [KEY]: before } }), all = async p => JSON.parse(await v.saved(p)).items, ui = (p, f) => p.evaluate(`window.__app.ui.${f}`);
+    let p = await v.open('?c=JP'); await p.waitForSelector('#f-date');
+    for (const tab of ['logbook', 'passport', 'stats', 'explore']) await ui(p, `setTab("${tab}")`); await ui(p, 'openDates()'); await p.waitForSelector('.dt'); await p.click('#dates-done');
+    t.check('looking at every date leaves an old save as it was, letter for letter', await v.saved(p) === before);
+    await p.waitForSelector('#f-date'); t.check('no year yet, so no month to pick', await p.isDisabled('#f-date .when-m'));
+    await setDate(p, '#f-date', '2015'); t.check('a year is enough', await until(async () => (await all(p))['c:JP'].d === '2015'));
+    t.check('nothing else in the save changed', await (async () => { const now = await all(p); delete now['c:JP'].d; now['c:JP'].m = items['c:JP'].m; return JSON.stringify(now) === JSON.stringify(items); })());
+    await v.shot(p, 'year-only'); await p.reload(); await v.start(p); await ui(p, 'select("country", "JP")'); await p.waitForSelector('#f-date');
+    t.check('and it is there on the next visit', await picked(p, '#f-date') === '2015' && (await all(p))['c:JP'].d === '2015');
+    await p.focus('#f-date .when-y'); await store(p, 's => s.merge({ items: { "c:NO": { t: 1, m: 1 } }, removed: {} })'); await sleep(300);
+    t.check('another device syncing keeps your place in the menu', await p.evaluate(() => document.activeElement?.className) === 'when-y');
+    await ui(p, 'setTab("logbook")'); t.check('the logbook says 2015', /2015/.test(await p.textContent('.lb-row[data-cid=JP]')));
+    await ui(p, 'setTab("passport")'); t.check('so does the stamp', /JAPAN\s*2015\s/.test(await p.textContent('.stamp[data-sel^="country:JP"] svg')), await p.textContent('.stamp[data-sel^="country:JP"] svg'));
+    await ui(p, 'setTab("stats")'); t.check('and Stats', (await p.$$eval('.yr', l => l.map(e => e.textContent))).join() === '20191,20151');
+    await p.click('#st-dates'); await p.waitForSelector('.dt'); await setDate(p, '.dt[data-c=PE]', '2012'); await p.waitForSelector('.dt[data-c=NO] .dt-same:not([hidden])'); const offer = await p.textContent('.dt[data-c=NO] .dt-same'); await p.click('.dt[data-c=NO] .dt-same');
+    t.check('the list takes a year, and offers it to the next one', offer === '2012' && (await all(p))['c:PE'].d === '2012' && (await all(p))['c:NO'].d === '2012', offer);
+    await setDate(p, '.dt[data-c=PE]', ''); t.check('it can be taken away again', !(await all(p))['c:PE'].d && await p.isDisabled('.dt[data-c=PE] .when-m')); await p.click('#dates-done');
+    await ui(p, 'openQuick()'); await p.fill('#quick-text', 'Greece'); await p.click('#quick-find'); await until(async () => /1 place/.test(await p.textContent('#quick-add'))); await setDate(p, '#quick-when', '2001'); await p.click('#quick-add');
+    t.check('Quick add takes a year', await until(async () => (await all(p))['c:GR']?.d === '2001')); await v.end();
+    // a long list only builds the menus of the rows in view, and the rest as they come up
+    const many = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items: Object.fromEntries('FR JP PE IT ES PT TH US MX MA EG GB GR DE AT CH BE NL DK SE NO FI PL CZ HU HR SI RO BG TR IN CN VN KH LA MY SG ID AU NZ BR AR CL CO EC BO UY'.split(' ').map(c => ['c:' + c, { t: 1, m: 1 }])), removed: {} }) } }), l = await many.open();
+    await l.evaluate(() => window.__app.ui.openDates()); await l.waitForSelector('.dt'); const bare = () => l.$$eval('.dt [data-bare]', x => x.length), left = await until(async () => { const n = await bare(); return n > 0 && n < 47 && n; });
+    t.check('a long list only builds the menus near the screen', left > 10, left); await l.evaluate(() => document.querySelector('.dt[data-c=VN]').scrollIntoView()); await setDate(l, '.dt[data-c=VN]', '1995-02');
+    t.check('and the last row works like the first', await until(async () => JSON.parse(await many.saved(l)).items['c:VN'].d === '1995-02')); await many.end();
+    // a year out of a backup file, and one older than the menu goes
+    const w = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items: { 'c:IT': { d: '1911', t: 1, m: 1 } }, removed: {} }) } }), q = await w.open('?c=IT'); await q.waitForSelector('#f-date'); t.check('a year older than the menu still shows', await picked(q, '#f-date') === '1911');
+    await store(q, `s => s.importBook({ items: { "c:DE": { d: "1998", t: 2, m: 2 } }, removed: {} })`); t.check('a backup with a year in it comes back whole', JSON.parse(await w.saved(q)).items['c:DE'].d === '1998'); await w.end();
+  };
   tests['years: a month while adding places'] = async t => {
     const old = { 'c:IT': { d: '2015-06', t: 1, m: 1 } }, v = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items: old, removed: {}, home: null, updated: 1 }) } }), get = async (p, k) => JSON.parse(await v.saved(p)).items[k];
     const p = await v.open(); await p.evaluate(() => window.__app.ui.openQuick()); t.check('Quick add asks when only once there is something to add', !(await p.isVisible('#quick-when')));
     await p.fill('#quick-text', 'Italy, Vienna, Greece'); await p.click('#quick-find'); await until(() => p.isEnabled('#quick-add')); await until(async () => /3 places/.test(await p.textContent('#quick-add')));
-    await p.fill('#quick-when', '2023-07'); await p.click('#quick-add'); await until(async () => await get(p, 'c:GR'));
+    await setDate(p, '#quick-when', '2023-07'); await p.click('#quick-add'); await until(async () => await get(p, 'c:GR'));
     const vienna = (await v.items(p)).find(k => k.startsWith('ci:'));
     t.check('what is added gets the month, what had one keeps it', (await get(p, 'c:GR')).d === '2023-07' && (await get(p, vienna)).d === '2023-07' && (await get(p, 'c:IT')).d === '2015-06', await v.saved(p));
     await p.evaluate(() => window.__app.ui.openQuick()); await p.fill('#quick-text', 'Norway'); await p.click('#quick-find'); await until(async () => /1 place/.test(await p.textContent('#quick-add'))); await p.click('#quick-add'); await until(async () => await get(p, 'c:NO'));
-    t.check('the next batch starts without a month', !('d' in await get(p, 'c:NO')));
-    await store(p, 's => s.set("c:JP", {})'); await p.evaluate(() => window.__app.ui.openTrip('JP')); await p.waitForSelector('#trip-list .ck'); await p.fill('#trip-when', '2024-04');
+    t.check('the next batch starts without a date', !('d' in await get(p, 'c:NO')));
+    await store(p, 's => s.set("c:JP", {})'); await p.evaluate(() => window.__app.ui.openTrip('JP')); await p.waitForSelector('#trip-list .ck'); await setDate(p, '#trip-when', '2024-04');
     t.check('the cities dialog gives the country the month', await until(async () => (await get(p, 'c:JP')).d === '2024-04'));
     await p.locator('#trip-list .ck', { hasText: 'Kyoto' }).first().click(); await p.click('#trip-next'); await p.waitForSelector('#trip-list [data-lmt]'); await p.locator('#trip-list [data-lmt]').first().click();
     const lm = await until(async () => (await v.items(p)).find(k => k.startsWith('l:'))); await p.click('#trip-next');
@@ -248,7 +280,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     t.check('another device syncing doesn\'t wipe the box', await p.inputValue('#f-note') === 'Ceviche by the sea');
     await sleep(900); await p.close(); p = await v.open('?c=PE'); await p.waitForSelector('#f-note');
     t.check('the note is there without tapping away first', await p.inputValue('#f-note') === 'Ceviche by the sea' && JSON.parse(await v.saved(p)).items['c:PE'].note === 'Ceviche by the sea');
-    await p.fill('#f-date', '2023-08'); await p.locator('#f-date').blur(); t.check('the month too', await until(async () => JSON.parse(await v.saved(p)).items['c:PE'].d === '2023-08'));
+    await setDate(p, '#f-date', '2023-08'); t.check('the month too', await until(async () => JSON.parse(await v.saved(p)).items['c:PE'].d === '2023-08'));
     await v.end();
   };
   tests['quick add: lists and phone layout'] = async t => {

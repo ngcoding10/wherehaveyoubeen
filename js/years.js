@@ -1,27 +1,49 @@
-// The years someone travelled, worked out from the months they have given their places. It only reads: a save looks the
-// same as before ("d" on a place, like "2024-03").
+// When someone was where: the two menus that ask for it, and the years worked out from the answers. The date is "d" on a
+// place in the logbook: "2024-03", or "2015" when they only know the year.
 import { store } from './store.js';
 
 export const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const isMonth = d => /^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(d);
 const yearOf = d => +(/^(19|20)\d\d(?=-|$)/.exec(d)?.[0] || 0);
 export const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
-/** "2024-03" → "MAR 2024" */
-export function fmtMonth(d) { const [y, m] = String(d || '').split('-'); return y ? `${MONTHS[+m - 1] || ''} ${y}`.trim() : ''; }
-/** "2024-03" from what someone types where the browser has no month picker (Firefox, Safari on a Mac): 2024-03, 3/2024,
- *  March 2024. '' when empty, null when it isn't a month yet. */
-export function readMonth(s) {
-  s = s.trim(); if (!s) return '';
-  const w = s.toUpperCase().match(/[A-Z]{3,}/), y = s.match(/(?:19|20)\d\d/);
-  if (!y) return null;
-  const n = w ? MONTHS.indexOf(w[0].slice(0, 3)) + 1 : +(s.replace(y[0], '').match(/\d{1,2}/)?.[0] || 0);
-  return n >= 1 && n <= 12 ? `${y[0]}-${String(n).padStart(2, '0')}` : null;
+/** "2024-03" → "MAR 2024", "2015" → "2015" */
+export function fmtWhen(d) { const [y, m] = String(d || '').split('-'); return y ? `${MONTHS[+m - 1] || ''} ${y}`.trim() : ''; }
+/** For putting dates in order: a year without a month comes after that year's months, no date at all comes last. */
+export const whenKey = d => !d ? '9' : String(d).length > 4 ? String(d) : `${d}-99`;
+
+// ---- the menus: a year, and a month if they remember it. (A month box can't hold a year alone, and Firefox and Safari
+// on a Mac have none.) They are the phone's own menus, so they work by thumb.
+const parts = d => { const y = yearOf(d), m = +(/^\d{4}-(0[1-9]|1[0-2])(?!\d)/.exec(d)?.[1] || 0); return [y, y ? m : 0]; };
+const option = (v, text, on, off) => `<option value="${v}"${on ? ' selected' : ''}${off ? ' disabled' : ''}>${text}</option>`;
+function monthOptions(y, m) {
+  const now = thisMonth();                                      // a month that hasn't been yet can't be picked
+  return option('', 'Month', !m) + MONTHS.map((n, i) => { const v = String(i + 1).padStart(2, '0'); return option(v, n[0] + n.slice(1).toLowerCase(), m === i + 1, m !== i + 1 && `${y}-${v}` > now); }).join('');
 }
-/** What a month box holds: "2024-03", '' when empty, null when it is half typed or hasn't happened yet. */
-export function monthIn(el) {
-  if (el.validity?.badInput) return null;
-  const d = el.type === 'month' ? el.value : readMonth(el.value);
-  return d === '' ? '' : d && isMonth(d) && d <= thisMonth() ? d : null;
+function yearOptions(y) {
+  const now = new Date().getFullYear(), list = Array.from({ length: 100 }, (_, i) => now - i);
+  if (y && !list.includes(y)) list.push(y);                     // something older or newer that is already saved
+  return option('', 'Year', !y) + list.map(n => option(n, n, n === y)).join('');
+}
+function menus(d, bare) {
+  const [y, m] = parts(d), ys = bare ? option(y || '', y || 'Year', true) : yearOptions(y), ms = bare ? option(m ? String(m).padStart(2, '0') : '', m ? MONTHS[m - 1][0] + MONTHS[m - 1].slice(1).toLowerCase() : 'Month', true) : monthOptions(y, m);
+  return `<select class="when-y" aria-label="Year">${ys}</select><select class="when-m" aria-label="Month, if you remember it"${y ? '' : ' disabled'}>${ms}</select>`;
+}
+/** The two menus, showing d. bare: only what is picked, for a long list: 150 rows of 100 years took a second to draw.
+ *  Those get the rest from fillWhen, when they come into view. */
+export const whenHTML = (d, label, attrs = '', bare = false) => `<span class="when" role="group" aria-label="${label}" ${attrs}${bare ? ' data-bare' : ''}>${menus(d, bare)}</span>`;
+export function fillWhen(box) {
+  if (!box.hasAttribute('data-bare')) return;
+  box.removeAttribute('data-bare'); const [y, m] = box.children, was = [+y.value, +m.value];
+  y.innerHTML = yearOptions(was[0]); m.innerHTML = monthOptions(...was);
+}
+/** Show d in a .when box. */
+export function setWhen(box, d = '') { box.removeAttribute('data-bare'); box.innerHTML = menus(d); }
+/** What the menus say: "2024-03", "2015", or '' when no year is picked. */
+export const whenIn = box => { const [y, m] = [...box.children].map(s => s.value); return y && m ? `${y}-${m}` : y; };
+/** After a change in one of the menus: put the months right for the year, and give back the date. */
+export function whenChanged(e) {
+  const box = e.target.closest('.when'), [y, m] = box.children;
+  if (e.target === y) { const keep = `${y.value}-${m.value}` <= thisMonth() ? +m.value : 0; m.innerHTML = monthOptions(+y.value, y.value ? keep : 0); m.disabled = !y.value; }
+  return whenIn(box);
 }
 
 function countryOf(kind, id, v) {
@@ -31,7 +53,7 @@ function countryOf(kind, id, v) {
 }
 /**
  * list: the years with something in them, newest first: {year, countries, fresh (their first year), states, cities, lms}.
- * first: country → its earliest month, its own or that of a place in it. undated: visited countries with no month at all.
+ * first: country → its earliest date, its own or that of a place in it. undated: visited countries with no date at all.
  */
 export function years() {
   const by = new Map(), first = new Map();
@@ -43,7 +65,7 @@ export function years() {
     if (kind === 's') y.states.add(id); else if (kind === 'l') y.lms.push(id); else if (kind === 'ci') { y.cities.push([id, v]); if (v.s) y.states.add(v.s); }
     if (!c) continue;
     y.countries.add(c);
-    const d = String(v.d); if (!first.has(c) || d < first.get(c)) first.set(c, d);
+    const d = String(v.d); if (!first.has(c) || whenKey(d) < whenKey(first.get(c))) first.set(c, d);
   }
   const list = [...by.values()].sort((a, b) => b.year - a.year)
     .map(y => ({ ...y, countries: [...y.countries], states: [...y.states], fresh: [...y.countries].filter(c => yearOf(first.get(c)) === y.year) }));

@@ -76,7 +76,7 @@ Rule: read and write only if `request.auth.uid == uid`.
 
 | Key | Meaning | `data` fields |
 |---|---|---|
-| `c:<ISO-A2 or NE id>` | country (e.g. `c:US`) | `d` (visit date), `note` |
+| `c:<ISO-A2 or NE id>` | country (e.g. `c:US`) | `d` (visit date: `2024-03`, or `2015` when only the year is known), `note` |
 | `s:<Natural Earth adm1_code>` | state or region (e.g. `s:USA-3536`) | `d`, `note` |
 | `ci:<GeoNames id>` | city | `n` name, `c` country, `s` state, `lat`, `lon`, `p` population, `d`, `note` |
 | `l:<landmark id>` | wonder (ids in `js/landmarks.js`, e.g. `l:eiffel`) | `d`, `note` |

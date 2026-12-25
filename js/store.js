@@ -219,7 +219,7 @@ class Store extends EventTarget {
     if (changed.length) this._changed(changed);
     return changed.length;
   }
-  /** Give places the month they were visited (d, like "2024-03"). One that already has a month keeps it. */
+  /** Give places the date they were visited (d: "2024-03", or "2015"). One that already has a date keeps it. */
   dateMany(keys, d) {
     const todo = d ? keys.filter(k => this.has(k) && !this.get(k).d) : [];
     for (const k of todo) this.set(k, { d }, { silent: true });

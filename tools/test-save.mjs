@@ -149,10 +149,15 @@ console.log('\n— ticking countries off a list');
 
 console.log('\n— months and years');
 {
-  const { store } = await import('../js/store.js'), Y = await import('../js/years.js'), box = (value, type = 'text') => Y.monthIn({ value, type });
+  const { store } = await import('../js/store.js'), Y = await import('../js/years.js'), box = (y, m = '') => Y.whenIn({ children: [{ value: y }, { value: m }] });
   const put = items => { store.book.items = items; store._touch(); };
-  same('a typed month is understood', ['2024-03', '3/2024', 'March 2024', 'mar 2024', ' '].map(s => box(s)), ['2024-03', '2024-03', '2024-03', '2024-03', '']);
-  same('half a month, nonsense and next century are not', ['2024', '13/2024', 'soon', '2098-01'].map(s => box(s)).concat(box('0002-03', 'month'), Y.monthIn({ value: '', type: 'month', validity: { badInput: true } })), Array(6).fill(null));
+  same('the menus give a month, a year alone, or nothing', [box('2024', '03'), box('2015'), box(''), box('', '03')], ['2024-03', '2015', '', '']);
+  const shown = d => [...Y.whenHTML(d, 'When').matchAll(/<option value="(\d*)" selected/g)].map(m => m[1]);
+  same('and show what is saved, odd dates included', ['2024-03', '2015', 2018, '1911-05', '2024-03-15', 'x', undefined].map(shown), [['2024', '03'], ['2015', ''], ['2018', ''], ['1911', '05'], ['2024', '03'], ['', ''], ['', '']]);
+  same('a bare row for a long list says the same', ['2024-03', '2015', ''].map(d => Y.whenHTML(d, 'When', '', true).match(/<option[^>]*>[^<]*/g).map(o => o.replace(/^<option value="|" selected>/g, m => m[0] === '"' ? ' ' : ''))), [['2024 2024', '03 Mar'], ['2015 2015', ' Month'], [' Year', ' Month']]);
+  const next = new Date().getFullYear(), late = [...Y.whenHTML(String(next), 'When').matchAll(/<option value="(\d\d)" disabled/g)].map(m => +m[1]);
+  same('a month that hasn\'t been yet can\'t be picked', late, Array.from({ length: 11 - new Date().getMonth() }, (_, i) => new Date().getMonth() + 2 + i));
+  same('dates go in order: a year without a month after its months, none at all last', ['', '2019', '2020-01', '2019-12', '2018'].sort((a, b) => Y.whenKey(a).localeCompare(Y.whenKey(b))), ['2018', '2019-12', '2019', '2020-01', '']);
   put(JSON.parse(OLD).items); const was = JSON.stringify(store.book), old = Y.years();
   check('working out the years of an old save changes nothing in it', JSON.stringify(store.book) === was);
   same('and finds its two years, newest first', old.list.map(y => [y.year, y.countries.join(), y.fresh.join(), y.cities.length]), [[2024, 'ID', 'ID', 1], [2019, 'JP', 'JP', 0]]);
@@ -160,9 +165,13 @@ console.log('\n— months and years');
   put({ 'c:FR': { t: 1, m: 1, d: '2019-04' }, 'ci:2988507': { n: 'Paris', c: 'FR', s: 'FRA-5262', d: '2022-05', t: 1 }, 'c:IT': { t: 1, d: '2022-05' }, 'c:ES': { t: 1, d: '2017' }, 'c:DE': { t: 1, d: 2018 }, 'c:PT': { t: 1, d: 'x' }, 'c:JP': { t: 1, d: '' } });
   const y = Y.years(), of = n => y.list.find(e => e.year === n);
   check('going back counts for that year, but only the first year is new', of(2022).countries.sort().join() === 'FR,IT' && of(2022).fresh.join() === 'IT' && of(2019).fresh.join() === 'FR', JSON.stringify(of(2022)));
-  same('odd dates don\'t break it', [y.list.map(e => e.year), y.undated.sort(), Y.fmtMonth(y.first.get('ES')), Y.fmtMonth('2019-04')], [[2022, 2019, 2018, 2017], ['JP', 'PT'], '2017', 'APR 2019']);
+  same('odd dates don\'t break it', [y.list.map(e => e.year), y.undated.sort(), Y.fmtWhen(y.first.get('ES')), Y.fmtWhen('2019-04')], [[2022, 2019, 2018, 2017], ['JP', 'PT'], '2017', 'APR 2019']);
   same('a month for several places leaves the ones that have one alone', [store.dateMany(['c:FR', 'c:JP', 'c:NOT_LOGGED'], '2020-01'), store.get('c:FR').d, store.get('c:JP').d, store.has('c:NOT_LOGGED'), store.dateMany(['c:PT'], '')], [1, '2019-04', '2020-01', false, 0]);
   same('and is saved the way a date always was', Object.keys(saved().items['c:JP']).sort(), ['d', 'm', 't']);
+  put({ 'c:FR': { t: 1, d: '2015' }, 'ci:2988507': { n: 'Paris', c: 'FR', d: '2015-06', t: 1 }, 'c:IT': { t: 1, d: '2012' }, 'ci:3169070': { n: 'Rome', c: 'IT', d: '2015-06', t: 1 }, 'c:JP': { t: 1 } });
+  same('a year alone counts for its year; a month in the same year says more', [Y.years().list.map(e => [e.year, e.countries.length]), Y.years().first.get('FR'), Y.years().first.get('IT')], [[[2015, 2], [2012, 1]], '2015-06', '2012']);
+  store.annotate('c:JP', { d: '2015' }); same('it is saved as just the year', saved().items['c:JP'].d, '2015');
+  store.dateMany(['c:JP', 'c:FR'], '2015-08'); same('and a month for several places leaves it alone', [store.get('c:JP').d, store.get('c:FR').d], ['2015', '2015']);
   same('the year to look back on: this one in December, the last in January', [new Date(2026, 11, 1), new Date(2027, 0, 31), new Date(2027, 1, 1)].map(d => Y.lookBack(d)), [2026, 2026, 0]);
 }
 

@@ -31,7 +31,7 @@ landmarks along the way.
     cities, a searchable list of all its towns, nearby wonders, and a visit date and
     notes for every place you log.
   - **Logbook**: everything grouped by continent → country → states/cities/wonders.
-  - **Passport**: an auto-generated rubber stamp for every country, with the month you were there if you gave one.
+  - **Passport**: an auto-generated rubber stamp for every country, with the month or the year you were there if you gave one.
   - **Stats**: x/195 countries, % of the world's land, a line per year, progress per continent and
     your traveller rank.
 - **📍 Locate me / check in.** Finds the nearest town to you, logs it in one tap and
@@ -53,10 +53,10 @@ landmarks along the way.
 - **Share your map:** a picture with your flags for a post (1080×1080) or a story (1080×1920), drawn in the browser, or a link that
   carries your countries, wishlist countries and totals. Whoever opens the link sees both maps side by side. No account
   needed, nothing is uploaded, and notes, dates and home are never in the link.
-- **Months and years:** *Add months* in Stats lists your countries, one month each, and offers the month you picked last to the
-  rest of the trip. Quick add and the cities dialog ask *When?* as well, and checking in writes down this month. A country
-  without a month of its own takes the earliest one of a place in it. Each year then has its own line in Stats and its own
-  picture to share; in December and January the welcome page looks back on the year.
+- **Dates and years:** *Add dates* in Stats lists your countries with two menus each, a year and an optional month, and
+  offers the date you picked last to the rest of the trip. Quick add and the cities dialog ask *When?* as well, and checking
+  in writes down this month. A country without a date of its own takes the earliest one of a place in it. Each year then
+  has its own line in Stats and its own picture to share; in December and January the welcome page looks back on the year.
 - **Works offline** after the first visit (`sw.js`), for when you're on a plane or have no data abroad.
 - **4 map styles:** Midnight, Atlas (vintage paper), Arcade (neon 8-bit) and Daylight.
 - **Saving:**

@@ -109,7 +109,7 @@ canvas { image-rendering: pixelated; }
 #quick-results { margin-top: 14px; display: grid; gap: 6px; }
 .qr { display: grid; grid-template-columns: 22px minmax(70px, 140px) 1fr 26px; gap: 10px; align-items: center; background: var(--bg-2); padding: 8px 10px; font-size: 14px; }
 .qr .st { font-size: 15px; text-align: center; }
-.qr .q { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr .q { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .qr .qd { display: block; font-weight: 500; font-size: 12px; color: var(--ink-3); }
 .qr select { width: 100%; min-width: 0; border: 0; padding: 7px 8px; background: var(--bg-3); font-size: 13px; color: var(--ink); }
 .qr .nf { color: var(--ink-3); font-size: 13px; }
 .qr .skip { border: 0; background: none; color: var(--ink-3); font-size: 15px; }

@@ -4,6 +4,7 @@
 import { DATA, loadStates, loadCountries, loadCityIndex, loadCountryCities, fold, haversine, countryAt, stateAt, country, stateMeta } from './data.js';
 import { allLandmarks } from './landmarks.js';
 import { KNOWN } from './known-places.js';
+import { takeDate } from './years.js';
 import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, misspellingOf } from './typo.js';
 
 const ALIASES = {
@@ -28,20 +29,30 @@ export { countryOf as countryCode };
 export const isSure = c => !!c && c.score >= SURE && (!c.typo || (c.fit && (c.type !== 'city' || c.pop >= 2e5)));
 
 /** Split raw text into queries. Commas separate places, except when the part after a comma
- *  narrows down the place before it: "Paris, Texas" or "Kyoto, Japan" (only if such a place exists there). */
+ *  narrows down the place before it: "Paris, Texas" or "Kyoto, Japan" (only if such a place exists there).
+ *  A date typed with a place goes in d: "Japan 2015", "Rome, May 2022". One in front goes for the places after it on the
+ *  line ("2015: France, Italy"), one on a line of its own for the lines under it. */
 export async function parse(text) {
   indexes();
   const byName = await cityIndex();
   const out = [];
+  let heading = '';
   for (const line of text.split(/[\n;]+/)) {
-    const parts = line.split(',').map(s => s.trim()).filter(Boolean);
+    const parts = line.replace(/([a-z]\.?\s+\d{1,2}(?:st|nd|rd|th)?),(\s*(?:19|20)\d\d)/gi, '$1 $2').split(',').map(takeDate).filter(p => p.text || p.found);   // "May 12, 2022" is one date
+    if (parts.length && parts.every(p => !p.text)) { heading = parts[0].d; continue; }
+    let front = '';
+    const mine = [];
     for (let i = 0; i < parts.length; i++) {
-      const q = { text: parts[i], qual: '' };
-      while (i + 1 < parts.length && narrows(byName, q.text, q.qual ? q.qual + ', ' + parts[i + 1] : parts[i + 1])) {
-        q.qual = q.qual ? q.qual + ', ' + parts[i + 1] : parts[i + 1]; i++;
+      const p = parts[i];
+      if (!p.text) { for (const q of mine) q.d ||= p.d; continue; }                       // "France, Italy, 2015"
+      if (p.lead) front = p.d;
+      const q = { text: p.text, qual: '', d: p.d || front };
+      for (let n; (n = parts[i + 1])?.text && !n.lead && !(q.d && n.d && q.d !== n.d) && narrows(byName, q.text, q.qual ? q.qual + ', ' + n.text : n.text); i++) {
+        q.qual = q.qual ? q.qual + ', ' + n.text : n.text; q.d ||= n.d;
       }
-      out.push(q);
+      mine.push(q);
     }
+    for (const q of mine) out.push({ ...q, d: q.d || heading });
   }
   return out;
 }

@@ -155,7 +155,7 @@ console.log('\n— months and years');
   const shown = d => [...Y.whenHTML(d, 'When').matchAll(/<option value="(\d*)" selected/g)].map(m => m[1]);
   same('and show what is saved, odd dates included', ['2024-03', '2015', 2018, '1911-05', '2024-03-15', 'x', undefined].map(shown), [['2024', '03'], ['2015', ''], ['2018', ''], ['1911', '05'], ['2024', '03'], ['', ''], ['', '']]);
   same('a bare row for a long list says the same', ['2024-03', '2015', ''].map(d => Y.whenHTML(d, 'When', '', true).match(/<option[^>]*>[^<]*/g).map(o => o.replace(/^<option value="|" selected>/g, m => m[0] === '"' ? ' ' : ''))), [['2024 2024', '03 Mar'], ['2015 2015', ' Month'], [' Year', ' Month']]);
-  const next = new Date().getFullYear(), late = [...Y.whenHTML(String(next), 'When').matchAll(/<option value="(\d\d)" disabled/g)].map(m => +m[1]);
+  const thisYear = new Date().getFullYear(), late = [...Y.whenHTML(String(thisYear), 'When').matchAll(/<option value="(\d\d)" disabled/g)].map(m => +m[1]);
   same('a month that hasn\'t been yet can\'t be picked', late, Array.from({ length: 11 - new Date().getMonth() }, (_, i) => new Date().getMonth() + 2 + i));
   same('dates go in order: a year without a month after its months, none at all last', ['', '2019', '2020-01', '2019-12', '2018'].sort((a, b) => Y.whenKey(a).localeCompare(Y.whenKey(b))), ['2018', '2019-12', '2019', '2020-01', '']);
   put(JSON.parse(OLD).items); const was = JSON.stringify(store.book), old = Y.years();
@@ -172,6 +172,12 @@ console.log('\n— months and years');
   same('a year alone counts for its year; a month in the same year says more', [Y.years().list.map(e => [e.year, e.countries.length]), Y.years().first.get('FR'), Y.years().first.get('IT')], [[[2015, 2], [2012, 1]], '2015-06', '2012']);
   store.annotate('c:JP', { d: '2015' }); same('it is saved as just the year', saved().items['c:JP'].d, '2015');
   store.dateMany(['c:JP', 'c:FR'], '2015-08'); same('and a month for several places leaves it alone', [store.get('c:JP').d, store.get('c:FR').d], ['2015', '2015']);
+  const read = s => { const r = Y.takeDate(s); return `${r.text}|${r.d}`; };
+  same('a date typed after a place is read', ['Japan 2015', 'Paris May 2022', 'Rome (2018)', 'Rome - 2018.', 'Rome in Sept. 2018', 'Rome 12 May 2018', 'Rome 5/2018', 'Rome 2018-05-12', 'Trinidad and Tobago 2010'].map(read), ['Japan|2015', 'Paris|2022-05', 'Rome|2018', 'Rome|2018', 'Rome|2018-09', 'Rome|2018-05', 'Rome|2018-05', 'Rome|2018-05', 'Trinidad and Tobago|2010']);
+  same('or before it, or on its own', ['2015: France', 'May 2015 - France', '2015 France', '2015'].map(read), ['France|2015', 'France|2015-05', 'France|2015', '|2015']);
+  same('of two dates it takes the first year; 12/05 could be May or December, so just the year', ['Rome 2015-2018', 'Rome 2019 and 2015', 'Rome 12/05/2018'].map(read), ['Rome|2015', 'Rome|2015', 'Rome|2018']);
+  same('names that only look like a date are left whole', ['Marrakesh', 'Mayotte', 'Silver Spring', '1770', 'Guinea-Bissau', 'Area 51', '20155'].map(read), ['Marrakesh|', 'Mayotte|', 'Silver Spring|', '1770|', 'Guinea-Bissau|', 'Area 51|', '20155|']);
+  same('a year that hasn\'t been yet is not a date', [read('Japan 2098'), read(`Japan ${thisYear}`)], ['Japan|', `Japan|${thisYear}`]);
   same('the year to look back on: this one in December, the last in January', [new Date(2026, 11, 1), new Date(2027, 0, 31), new Date(2027, 1, 1)].map(d => Y.lookBack(d)), [2026, 2026, 0]);
 }
 

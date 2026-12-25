@@ -46,6 +46,37 @@ export function whenChanged(e) {
   return whenIn(box);
 }
 
+// ---- dates typed next to a place: "Japan 2015", "Paris (May 2022)", "2015: France"
+const NAMES = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const YEAR = '(?:19|20)\\d\\d', DAY = '\\d{1,2}(?:st|nd|rd|th)?', NUM = '0?[1-9]|1[0-2]';
+const FORMS = [   // each with what is the month and what is the year in it
+  [`(?:${DAY}\\s+)?(${NAMES})\\.?(?:\\s*[-–/&]\\s*(?:${NAMES})\\.?)?(?:\\s+${DAY})?,?\\s+(${YEAR})`, 1, 2],   // May 2022, 12 May 2022, May 12, 2022, May-June 2022
+  [`(${YEAR})[-/.](${NUM})(?:[-/.]\\d{1,2})?`, 2, 1],                                                      // 2022-05, 2022-05-12
+  [`\\d{1,2}[-/.]\\d{1,2}[-/.](${YEAR})`, 0, 1],                                                          // 12/05/2022: is that May or December? Just the year
+  [`(${NUM})[-/.](${YEAR})`, 1, 2],                                                                       // 5/2022
+  [`(${YEAR})(?:\\s*[-–/]\\s*(?:${YEAR}|\\d\\d))?`, 0, 1],                                                   // 2015, 2015-2018: the first year
+].map(([re, m, y]) => ({ m, y, end: new RegExp(`^(|.*?[\\s,:([–-])(?:(?:in|on|from)\\s+)?${re}[)\\]]?[.!]?\\s*$`, 'i'), start: new RegExp(`^[([]?${re}[)\\]]?(?:\\s*[:–-]\\s*|\\s+)(?=\\D)(.+)$`, 'i') }));
+const dated = (f, hit, skip) => {
+  const y = hit[f.y + skip], w = f.m ? hit[f.m + skip] : '', m = !w ? 0 : /\d/.test(w) ? +w : MONTHS.indexOf(w.slice(0, 3).toUpperCase()) + 1;
+  const d = m ? `${y}-${String(m).padStart(2, '0')}` : y; return d <= thisMonth() ? d : '';
+};
+/** Take the date off what someone typed. {text: the place, d: '' if there is none or it hasn't been yet, found, lead: the
+ *  date came first}. With two dates ("Rome 2015 and 2019") it is the earliest: a place has one. */
+export function takeDate(typed) {
+  let text = typed.trim(), d = '', found = false;
+  for (let again = true; again;) {
+    again = false;
+    for (const f of FORMS) {
+      const hit = f.end.exec(text); if (!hit) continue;
+      const got = dated(f, hit, 1); if (got && (!d || whenKey(got) < whenKey(d))) d = got;
+      text = hit[1].replace(/[\s,:([–-]+$/, ''); if (/\d\s*(?:and|&|\+)$/i.test(text)) text = text.replace(/\s*(?:and|&|\+)$/i, '');
+      found = again = true; break;
+    }
+  }
+  if (!found) for (const f of FORMS) { const hit = f.start.exec(text); if (hit) return { text: hit.at(-1).trim(), d: dated(f, hit, 0), found: true, lead: true }; }
+  return { text, d, found, lead: false };
+}
+
 function countryOf(kind, id, v) {
   if (kind === 'c') return id;
   if (kind === 's') return store.resolve.stateCountry(id) || v.c || '';

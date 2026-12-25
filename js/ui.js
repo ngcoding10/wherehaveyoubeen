@@ -1280,7 +1280,7 @@ export class UI {
     this.quickMode = mode;
     $$('[data-qm]').forEach(b => b.classList.toggle('active', b.dataset.qm === mode));
     $('#quick-text').setAttribute('aria-label', mode === 'wish' ? 'Places you want to go' : 'Places you have been');
-    $('#quick-text').placeholder = mode === 'wish' ? 'Iceland, Kyoto, Machu Picchu\nBali\nNew Zealand' : 'London, Beijing, Miami\nKyoto, Japan\nBali\nMachu Picchu';
+    $('#quick-text').placeholder = mode === 'wish' ? 'Iceland, Kyoto, Machu Picchu\nBali\nNew Zealand' : 'London, Beijing, Miami\nKyoto, Japan 2019\nBali, May 2022\nMachu Picchu';
     $('#quick-sheet h2').textContent = mode === 'wish' ? 'ADD TO WISHLIST' : 'QUICK ADD';
     if (this.qrows?.length) this.renderQuick();
     if (!$('#quick-sheet').hidden) $('#quick-text').focus();
@@ -1318,7 +1318,7 @@ export class UI {
       : r.cands.length > 1 && r.cands[0].score - r.cands[1].score < 3 ? '❓' : r.status === 'found-online' ? '🌐' : '✓';
     $('#quick-results').innerHTML = rows.map((r, i) => `<div class="qr ${r.on ? '' : 'off'}" data-i="${i}">
       <span class="st" title="${r.status === 'found-online' ? 'Found on OpenStreetMap' : ''}">${icon(r)}</span>
-      <span class="q" title="${esc(r.q.text + (r.q.qual ? ', ' + r.q.qual : ''))}">${esc(r.q.text)}${r.q.qual ? `<small class="muted">, ${esc(r.q.qual)}</small>` : ''}</span>
+      <span class="q" title="${esc(r.q.text + (r.q.qual ? ', ' + r.q.qual : ''))}">${esc(r.q.text)}${r.q.qual ? `<small class="muted">, ${esc(r.q.qual)}</small>` : ''}${r.q.d && this.quickMode !== 'wish' ? `<small class="qd">${fmtWhen(r.q.d)}</small>` : ''}</span>
       ${r.cands.length && r.status !== 'online' ? `<select aria-label="Match for ${esc(r.q.text)}">${r.cands.map((c, j) => `<option value="${j}" ${j === r.pick ? 'selected' : ''}>${esc(candLabel(c))}${this.quickMode === 'wish' ? (store.isWished(keyOf(c)) ? ' ★ already on wishlist' : store.isVisited(keyOf(c)) ? ' ✓ already visited' : '') : store.has(keyOf(c)) ? ' ✓ already logged' : ''}</option>`).join('')}</select>`
         : `<span class="nf">${r.status === 'none' ? 'Couldn’t find this place, so check the spelling' : r.status === 'online' ? 'Not in our list, so searching online…' : 'Searching…'}</span>`}
       <button class="skip" title="${r.on ? 'Skip' : 'Include'}" aria-label="${r.on ? 'Skip' : 'Include'} ${esc(r.q.text)}">${r.on ? '✕' : '↺'}</button></div>`).join('');
@@ -1329,19 +1329,21 @@ export class UI {
     });
     const n = rows.filter(r => r.on && r.cands.length && r.status !== 'online').length;
     $('#quick-foot').hidden = !rows.length;
-    $('#quick-when-row').hidden = !rows.length || this.quickMode === 'wish';
+    const blank = rows.filter(r => !r.q.d).length;                // the menus are for the places without a date of their own
+    $('#quick-when-row').hidden = !blank || this.quickMode === 'wish';
+    $('#quick-when-row span').textContent = blank === rows.length ? 'When was this? (optional)' : `When ${blank === 1 ? 'was the other one' : 'were the others'}? (optional)`;
     $('#quick-text').classList.toggle('short', !!rows.length);   // on a phone, make room for the matches
     $('#quick-add').textContent = `Add ${n} place${n === 1 ? '' : 's'} to my ${this.quickMode === 'wish' ? 'wishlist' : 'logbook'}`;
     $('#quick-add').disabled = !n;
   }
   async addQuick() {
-    const picks = (this.qrows || []).filter(r => r.on && r.cands.length && r.status !== 'online').map(r => r.cands[r.pick]);
+    const picks = (this.qrows || []).filter(r => r.on && r.cands.length && r.status !== 'online').map(r => ({ ...r.cands[r.pick], d: r.q.d }));
     const when = this.quickMode === 'wish' ? '' : whenIn($('#quick-when'));
     if (!picks.length) return;
     $('#quick-add').textContent = 'Adding…';
-    const entries = [], found = [];
+    const entries = [], found = [], dates = new Map();            // date → the places that get it
     for (const c of picks) {
-      try { const info = await this.describe(c.type, c.id, { cid: c.cid }); if (info) found.push(info); if (info) entries.push(this.quickMode === 'wish' ? ['w:' + info.key, info.data, []] : [info.key, info.data, info.parents]); }
+      try { const info = await this.describe(c.type, c.id, { cid: c.cid }); if (info) found.push(info); const d = c.d || when; if (info && d) dates.set(d, [...(dates.get(d) || []), info.key]); if (info) entries.push(this.quickMode === 'wish' ? ['w:' + info.key, info.data, []] : [info.key, info.data, info.parents]); }
       catch (e) { console.warn(e); }
     }
     if (this.quickMode === 'wish') {
@@ -1354,10 +1356,11 @@ export class UI {
       return;
     }
     const added = store.addMany(entries);
-    store.dateMany(entries.map(([key]) => key), when);
+    const kept = [...dates].flatMap(([d, keys]) => keys.filter(k => store.get(k)?.d && store.get(k).d !== d)).length;
+    for (const d of [...dates.keys()].sort((a, b) => whenKey(a).localeCompare(whenKey(b)))) store.dateMany(dates.get(d), d);
     this.closeSheet($('#quick-sheet')); setWhen($('#quick-when'));
     this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
-    this.toast(`<b>＋ ${entries.length} place${entries.length === 1 ? '' : 's'} logged</b>${added > entries.length ? ` (plus ${added - entries.length} countries/states)` : ''}`, 3500);
+    this.toast(`<b>＋ ${entries.length} place${entries.length === 1 ? '' : 's'} logged</b>${added > entries.length ? ` (plus ${added - entries.length} countries/states)` : ''}${kept ? `<br>${kept} already had a date, so ${kept === 1 ? 'it' : 'they'} kept it` : ''}`, kept ? 5000 : 3500);
     this.celebrate();
     this.lbMode = 'been'; this.setTab('logbook'); this.showPlaces(found);
   }

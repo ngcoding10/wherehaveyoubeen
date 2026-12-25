@@ -40,7 +40,8 @@ const idle = page => until(() => page.evaluate(() => !window.__app.ui._tickPendi
   const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined;
   const browser = await chromium.launch({ proxy });
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+    const big = process.env.SIZE === 'computer';
+    const context = await browser.newContext({ viewport: big ? { width: 1440, height: 900 } : { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: !big });
     await context.route('**/js/firebase-config.js', r => r.fulfill({ contentType: 'application/javascript', body: 'export const firebaseConfig = null;\nexport const appCheckSiteKey = null;\n' }));
     // each country's city list arrives after 600 ms, like on a phone network: the 20 taps below span 15 countries
     if (!process.env.WHYB_URL) await context.route('**/data/cities/*.json', async r => { await sleep(600); r.continue(); });

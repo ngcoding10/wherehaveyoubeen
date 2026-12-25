@@ -412,6 +412,18 @@ body.gaming .panel, body.gaming .fab, body.gaming .daily-btn, body.gaming .ribbo
 .cont-row { display: grid; grid-template-columns: 112px 1fr 64px; gap: 10px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 .cont-row .n { text-align: right; color: var(--ink-3); font-size: 12px; }
 
+/* years */
+input[type=month] { color-scheme: dark; } html:is([data-theme=atlas], [data-theme=daylight]) input[type=month] { color-scheme: light; }   /* the little calendar was black on navy */
+.cont-row.yr { width: 100%; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; min-height: 34px; margin: 0; padding: 0; } .yr > span:first-child { font-family: var(--pix); font-size: 11px; }
+.yr > span:first-child::before { content: '›'; display: inline-block; width: 18px; font-family: var(--sans); font-size: 18px; line-height: 0; color: var(--ink-3); transform-origin: 3px 50%; transition: rotate .15s; } .yr[aria-expanded=true] > span:first-child::before { rotate: 90deg; }
+.yr:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } @media (hover: hover) { .yr:hover .n { color: var(--ink); } }
+.yr-more { background: var(--bg-2); padding: 12px 14px 14px; margin: 2px 0 10px; } .yr-more p { margin: 0 0 6px; } .yr-more .row-btns { margin-top: 12px; } .yr-none { margin: 10px 0 0; }
+.share-years { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; margin: 10px 0 0; scrollbar-width: none; } .share-years .chip { flex: none; }
+.when-field { grid-template-columns: auto minmax(0, 190px); align-items: center; justify-content: space-between; margin: 0 0 10px; font-size: 14px; color: var(--ink-2); } .when-field .field-err { grid-column: 1 / -1; margin: 0; } #quick-when-row { margin: 14px 0 0; } .when-field[hidden] { display: none; }
+.dt { display: flex; align-items: center; gap: 10px; padding: 6px 8px; font-size: 14px; } .dt .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .dt small { display: block; color: var(--ink-3); font-size: 12px; }
+.dt input { flex: none; width: 150px; min-height: 38px; border: 0; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--bg-2); box-shadow: inset 0 0 0 2px var(--line); } .dt input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); } .dt.bad input { box-shadow: inset 0 0 0 2px var(--c-city); }
+.dt-same { flex: none; white-space: nowrap; } .dt-same::before { content: '＋ '; } .dt-same:focus-visible { outline: 2px solid var(--accent); } #dates-n { font-size: 14px; color: var(--ink-2); } #dates-n b { font-family: var(--pix); font-size: 14px; }
+
 /* popups */
 .pix-popup .maplibregl-popup-content { background: var(--glass); color: var(--ink); border-radius: 0; padding: 14px 14px 12px; backdrop-filter: blur(8px);
   box-shadow: 0 -3px 0 0 var(--edge), 0 3px 0 0 var(--edge), -3px 0 0 0 var(--edge), 3px 0 0 0 var(--edge), 6px 6px 0 0 rgba(0,0,0,.3); min-width: 260px; font-family: var(--sans); }
@@ -681,6 +693,7 @@ button { touch-action: manipulation; }
   /* things a thumb has to hit */
   .crumbs button { min-height: 44px; padding: 0 2px; }
   .crumbs { margin: -4px 0 6px; font-size: 14px; }
+  .cont-row.yr { min-height: 44px; } .dt { min-height: 54px; font-size: 15px; } .dt input { width: 138px; min-height: 44px; font-size: 16px; } .dt-same { padding: 0 9px; min-height: 44px; }
   .chip { min-height: 40px; padding: 0 13px; font-size: 13px; }
   .seg button { min-height: 44px; }
   .tag { min-height: 40px; padding: 0 12px; margin: 5px 6px 0 0; font-size: 14px; }

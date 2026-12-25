@@ -1,6 +1,6 @@
 // Opening the map without a connection (see sw.js at the top of the site). Loaded after the map is up.
 const MORE = [   // used by things you may first try offline, and by the map's own worker (whose files a page can't list)
-  'js/landmark-sprites.js', 'js/daily.js', 'js/tick.js', 'js/share.js', 'js/maplink.js', 'js/send.js', 'data/sights.json', 'data/countries.geojson', 'data/meta.json', 'data/cities_major.json',
+  'js/landmark-sprites.js', 'js/daily.js', 'js/tick.js', 'js/dates.js', 'js/share.js', 'js/maplink.js', 'js/send.js', 'data/sights.json', 'data/countries.geojson', 'data/meta.json', 'data/cities_major.json',
   ...['Regular', 'Medium', 'Italic'].map(w => `fonts/Noto%20Sans%20${w}/0-255.pbf`), 'fonts/Noto%20Sans%20Regular/256-511.pbf', 'fonts/Noto%20Sans%20Medium/256-511.pbf'];
 
 export async function wireOffline(ui) {

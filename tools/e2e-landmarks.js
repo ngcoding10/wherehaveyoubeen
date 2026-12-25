@@ -121,7 +121,7 @@ const select = (page, type, id, cid) => page.evaluate(([t, i, c]) => window.__ap
     await context.close();
 
     // ───── phone: stamp a country → which cities → which sights ─────
-    const P = await open(browser, { width: 390, height: 844 });
+    const P = await open(browser, process.env.SIZE === 'computer' ? { width: 1440, height: 900 } : { width: 390, height: 844 });
     const pg = P.page;
     await select(pg, 'country', 'FR');
     await pg.waitForSelector('#been-btn');

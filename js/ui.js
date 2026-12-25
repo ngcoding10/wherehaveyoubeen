@@ -12,6 +12,7 @@ import { ICON } from './icons.js';
 import { wireBackup, backupHint, wireHint } from './backup.js';
 import { parse as parseQuick, resolveLocal, resolveOnline, candLabel, isSure, known, countryCode } from './quickadd.js';
 import { today, GUESSES } from './daily-state.js';
+import { years, lookBack, fmtMonth, readMonth, monthIn, thisMonth } from './years.js';
 import { fuzzyCountries, fuzzyStates, fuzzyLandmarks, fuzzyCities, fuzzyIn, looselyIn } from './typo.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -22,7 +23,6 @@ const RANKS = [[0, 'Armchair Explorer', 'Every journey starts with one click.'],
   [120, 'Legend', 'Airlines know you by name.'], [195, 'Completionist', 'You have been everywhere, man.']];
 /** The title for this many countries: the same one in Stats, on the passport and in the welcome line. */
 const rankOf = un => [...RANKS].reverse().find(([n]) => un >= n);
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 export class UI {
   constructor(map) {
@@ -491,7 +491,8 @@ export class UI {
   /** Things that are only fetched when someone wants them. */
   async lazy(load, what) { try { return await load(); } catch (e) { console.warn(e); this.toast(`Couldn’t open ${what}. Check your connection and try again.`, 4000); } }
   openDaily(opts) { return this.lazy(async () => (await import('./daily.js')).openDaily(this, opts), 'the daily wonder'); }
-  openShare() { return this.lazy(async () => (await import('./share.js')).openShare(this), 'the share page'); }
+  openShare(year) { return this.lazy(async () => (await import('./share.js')).openShare(this, year), 'the share page'); }
+  openDates() { return this.lazy(async () => (await import('./dates.js')).openDates(this), 'the list'); }
   openTick() { return this.lazy(async () => (await import('./tick.js')).openTick(this), 'the list'); }
   openMapLink() { return this.lazy(async () => (await import('./maplink.js')).openMapLink(this), 'that map'); }
   /** Call fn when Back is pressed on Android (or Escape). Returns how to stop listening, or null where the browser can't say. */
@@ -816,11 +817,14 @@ export class UI {
     const n = store.visitedCountries().length;
     const recent = store.placeEntries().sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).slice(0, 8);
     const daily = today();
+    const past = n ? lookBack() : 0, year = past && years().list.find(y => y.year === past);   // December and January only
     body.innerHTML = `
       <div class="p-title"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><h2>${n ? `Welcome back, ${esc(rankOf(this.computeStats().un)[1].toLowerCase())}` : 'Start your logbook'}</h2></div>
       <p class="blurb">Tap any <b>country</b> to stamp it. Zoom in and tap a <b>state</b>, then the <b>city</b> dots. Hunt down all ${LANDMARKS.length} pixel <b>wonders</b>, and tick off the sights in each city.</p>
       <div class="row-btns"><button class="pix-btn small primary" id="w-tick"><span class="gl" aria-hidden="true">✓</span>Tick countries off a list</button><button class="pix-btn small" id="w-quick"><span class="gl" aria-hidden="true">＋</span>Type places</button><button class="pix-btn small" id="w-locate">${ICON.locate}Check in where I am</button><button class="pix-btn small ghost" id="w-search">${ICON.search}Search</button></div>
       ${n ? '<div class="row-btns"><button class="pix-btn small" id="w-share">Share my map</button></div>' : ''}
+      ${past ? `<div class="p-sec" id="w-past"><h3>YOUR ${past}</h3><p class="muted">${year ? `${countWords(year)} Here it is as a picture to share.` : `Give the places you went this year a month, and get a picture of your ${past} to share.`.replace('this year', past === new Date().getFullYear() ? 'this year' : 'last year')}</p>
+        <div class="row-btns">${year ? `<button class="pix-btn small primary" id="w-year">See my ${past}</button>` : ''}<button class="pix-btn small ${year ? 'ghost' : ''}" id="w-dates">Add months</button></div></div>` : ''}
       <div class="p-sec"><h3>DAILY WONDER${daily.streak ? ` <span>${daily.streak} day streak</span>` : ''}</h3>
         <button class="lm-chip daily-card" id="w-daily"><canvas data-sprite="${lmById(daily.id)?.sprite || 'ruins'}" style="width:72px;height:72px"></canvas>
         <span><b>${daily.done ? (daily.done === 1 ? `Solved in ${daily.guesses.length}` : 'Played today') : daily.guesses.length ? 'Carry on guessing' : 'Which country is this in?'}</b><br><span class="muted">${daily.done ? 'See the answer, share it, or play a practice round. A new one comes at midnight.' : `A new wonder every day, the same for everyone. ${GUESSES - daily.guesses.length} guesses left.`}</span></span></button></div>
@@ -832,6 +836,7 @@ export class UI {
     $('#w-search').onclick = () => $('#search').focus();
     $('#w-daily').onclick = () => this.openDaily();
     if ($('#w-share')) $('#w-share').onclick = () => this.openShare();
+    if (past) { $('#w-dates').onclick = () => this.openDates(); if (year) $('#w-year').onclick = () => this.openShare(past); }
     this.wireLmChips(body);
     this.wireTags(body);
   }
@@ -932,19 +937,22 @@ export class UI {
 
   // ---- passport ----
   renderPassport(body) {
-    const cs = store.placeEntries().filter(([k]) => k.startsWith('c:')).sort((a, b) => (sortDate(a[1]) - sortDate(b[1])));
+    const { first } = years(), when = ([k]) => first.get(k.slice(2)) || '';   // the earliest month in it; stamps without one come last
+    const cs = store.placeEntries().filter(([k]) => k.startsWith('c:')).sort((a, b) => (when(a) || '9').localeCompare(when(b) || '9') || (a[1].t || 0) - (b[1].t || 0));
+    const blank = cs.filter(e => !when(e)).length;
     const lms = store.landmarks().filter(isWonder);
     const who = [cloud.user?.name, rankOf(this.computeStats().un)[1]].filter(Boolean).join(' · ');
     body.innerHTML = `<div class="pp-cover"><canvas data-icon="plane" style="width:56px;height:44px"></canvas><div class="t">PASSPORT</div><div class="s">${esc(who)} · ${cs.length} ${cs.length === 1 ? 'stamp' : 'stamps'}</div></div>
-      ${cs.length ? '<div class="row-btns"><button class="pix-btn small" id="pp-share">Share my map</button></div>' : ''}
+      ${cs.length ? `<div class="row-btns"><button class="pix-btn small" id="pp-share">Share my map</button>${blank ? '<button class="pix-btn small" id="pp-dates">Date my stamps</button>' : ''}</div>` : ''}
       <div class="passport"><div class="passport-head"><span>VISAS / ENTRIES</span><span>${cs.length}</span></div>
-      ${cs.length ? `<div class="stamps">${cs.map(([k, v], i) => `<div class="stamp" data-sel="country:${k.slice(2)}:" title="${esc(country(k.slice(2))?.name || k.slice(2))}">${stampSVG(k.slice(2), v, i)}</div>`).join('')}</div>`
+      ${cs.length ? `<div class="stamps">${cs.map(([k, v], i) => `<div class="stamp" data-sel="country:${k.slice(2)}:" title="${esc(country(k.slice(2))?.name || k.slice(2))}">${stampSVG(k.slice(2), first.get(k.slice(2)), i)}</div>`).join('')}</div>`
         : `<div class="empty"><p>No stamps yet.<br>Every country you mark visited lands here as a stamp.</p></div>`}
       ${lms.length ? `<div class="passport-head" style="margin-top:18px"><span>WONDER STICKERS</span><span>${lms.length}</span></div>
         <div class="lm-chips">${lms.map(id => LANDMARK_BY_ID[id]).filter(Boolean).map(l => `<button class="lm-chip on" data-id="${l.id}" style="background:transparent;color:#3b2f22"><canvas data-sprite="${l.sprite}"></canvas>${esc(l.name)}</button>`).join('')}</div>` : ''}
       </div>`;
     this.wireTags(body); this.wireLmChips(body);
     if ($('#pp-share')) $('#pp-share').onclick = () => this.openShare();
+    if ($('#pp-dates')) $('#pp-dates').onclick = () => this.openDates();
   }
 
   // ---- landmarks / wonders ----
@@ -1034,11 +1042,41 @@ export class UI {
         ${st.terr ? `<div class="bs wide"><b>${st.terr}</b><span>territories & other areas (not counted in the 195)</span></div>` : ''}
         ${st.far ? `<div class="bs wide"><b style="font-size:13px">${esc(st.far.n)}</b><span>furthest logged city from home · ${Math.round(st.far.d).toLocaleString()} km</span></div>` : ''}
       </div>
+      ${this.yearsHTML()}
       <div class="p-sec"><h3>BY CONTINENT</h3>${CONTINENTS.map(c => { const s = st.byCont[c]; const pct = s.total ? s.got / s.total : 0;
         return `<div class="cont-row"><span>${c}</span><div class="bar"><i style="width:calc(${pct * 100}% - 4px)"></i></div><span class="n">${s.got}/${s.total}</span></div>`; }).join('')}</div>
       <div class="p-sec"><h3>WONDER CATEGORIES</h3>${Object.entries(CATEGORIES).map(([k, n]) => { const all = LANDMARKS.filter(l => l.cat === k); const got = all.filter(l => store.has('l:' + l.id)).length;
         return `<div class="cont-row"><span>${n}</span><div class="bar" style="--fill:var(--c-landmark)"><i style="width:calc(${(got / all.length) * 100}% - 4px)"></i></div><span class="n">${got}/${all.length}</span></div>`; }).join('')}</div>`;
     $('#st-share').onclick = () => this.openShare();
+    this.wireYears(body);
+  }
+  /** A line for every year with a month in it; tapping one shows what was in it. */
+  yearsHTML() {
+    if (!store.visitedCountries().length) return '';
+    const { list, undated } = years(), most = Math.max(1, ...list.map(y => y.countries.length)), n = undated.length;
+    return `<div class="p-sec" id="st-years"><h3>BY YEAR${list.length ? '<span>countries</span>' : ''}</h3>${list.map(y => `<button class="cont-row yr" data-year="${y.year}" aria-expanded="${this.openYear === y.year}"><span>${y.year}</span><div class="bar"><i style="width:calc(${(y.countries.length / most) * 100}% - 4px)"></i></div><span class="n">${y.countries.length}</span></button><div class="yr-more" ${this.openYear === y.year ? '' : 'hidden'}></div>`).join('')}
+      ${n || !list.length ? `<p class="muted yr-none">${list.length ? `${n} ${n === 1 ? 'country has' : 'countries have'} no month yet.` : 'Give your countries the month you were there and each year gets its own line here, and its own picture to share.'}</p><div class="row-btns"><button class="pix-btn small" id="st-dates">Add months</button></div>` : list.length ? '<div class="row-btns"><button class="pix-btn small ghost" id="st-dates">Change months</button></div>' : ''}</div>`;
+  }
+  wireYears(body) {
+    if (!$('#st-years', body)) return;
+    $('#st-dates', body).onclick = () => this.openDates();
+    const fill = b => {
+      const y = years().list.find(y => y.year === +b.dataset.year), box = b.nextElementSibling; if (!y) return;
+      const tag = (k, v = {}) => this.recentTag(k, v), fresh = y.fresh.length;
+      box.innerHTML = `<p class="muted">${fresh ? `${fresh === y.countries.length ? (fresh === 1 ? 'Your first time there' : 'All for the first time') : `${fresh} for the first time`}. ` : ''}${countWords(y)}</p>
+        <div>${y.countries.slice().sort((a, c) => (country(a)?.name || a).localeCompare(country(c)?.name || c)).map(c => tag('c:' + c)).join('')}${y.cities.slice(0, 40).map(([id, v]) => tag('ci:' + id, v)).join('')}${y.lms.slice(0, 40).map(id => tag('l:' + id, store.get('l:' + id))).join('')}</div>
+        <div class="row-btns"><button class="pix-btn small primary" data-share-year>Share my ${y.year}</button></div>`;
+      this.wireTags(box);
+      $('[data-share-year]', box).onclick = () => this.openShare(y.year);
+    };
+    for (const b of $$('.yr', body)) {
+      if (b.getAttribute('aria-expanded') === 'true') fill(b);
+      b.onclick = () => {
+        const on = b.getAttribute('aria-expanded') !== 'true'; this.openYear = on ? +b.dataset.year : 0;
+        for (const o of $$('.yr', body)) { const mine = on && o === b; o.setAttribute('aria-expanded', mine); o.nextElementSibling.hidden = !mine; if (!mine) o.nextElementSibling.innerHTML = ''; }
+        if (on) fill(b);
+      };
+    }
   }
   computeStats() { return computeStats(); }
 
@@ -1189,7 +1227,7 @@ export class UI {
       const ci = $('[data-act=checkin]', el);
       if (ci) ci.onclick = async () => {
         const info = await this.describe('city', c.id, { cid: h.cid });
-        if (!store.has(info.key)) this.toggle(info);
+        if (!store.has(info.key)) this.toggle({ ...info, data: { ...info.data, d: thisMonth() } });   // they are there right now
         ci.textContent = '✓ CHECKED IN';
       };
       $('[data-act=home]', el).onclick = () => {
@@ -1239,7 +1277,7 @@ export class UI {
       $('#quick-find').onclick = () => this.runQuick();
       $('#quick-text').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this.runQuick(); };
       $('#quick-add').onclick = () => this.addQuick();
-      $('#quick-clear').onclick = () => { this.qrows = []; $('#quick-text').value = ''; $('#quick-status').textContent = ''; this.renderQuick(); $('#quick-text').focus(); };
+      $('#quick-clear').onclick = () => { this.qrows = []; $('#quick-text').value = $('#quick-when').value = ''; $('#quick-status').textContent = ''; this.renderQuick(); $('#quick-text').focus(); };
     }
   }
   setQuickMode(mode) {
@@ -1295,13 +1333,16 @@ export class UI {
     });
     const n = rows.filter(r => r.on && r.cands.length && r.status !== 'online').length;
     $('#quick-foot').hidden = !rows.length;
+    $('#quick-when-row').hidden = !rows.length || this.quickMode === 'wish';
     $('#quick-text').classList.toggle('short', !!rows.length);   // on a phone, make room for the matches
     $('#quick-add').textContent = `Add ${n} place${n === 1 ? '' : 's'} to my ${this.quickMode === 'wish' ? 'wishlist' : 'logbook'}`;
     $('#quick-add').disabled = !n;
   }
   async addQuick() {
     const picks = (this.qrows || []).filter(r => r.on && r.cands.length && r.status !== 'online').map(r => r.cands[r.pick]);
-    if (!picks.length) return;
+    const when = this.quickMode === 'wish' ? '' : monthIn($('#quick-when'));
+    $('#quick-when-err').hidden = when !== null;
+    if (!picks.length || when === null) return;
     $('#quick-add').textContent = 'Adding…';
     const entries = [], found = [];
     for (const c of picks) {
@@ -1318,7 +1359,8 @@ export class UI {
       return;
     }
     const added = store.addMany(entries);
-    this.closeSheet($('#quick-sheet'));
+    store.dateMany(entries.map(([key]) => key), when);
+    this.closeSheet($('#quick-sheet')); $('#quick-when').value = '';
     this.qrows = []; $('#quick-text').value = ''; this.renderQuick(); $('#quick-status').textContent = '';
     this.toast(`<b>＋ ${entries.length} place${entries.length === 1 ? '' : 's'} logged</b>${added > entries.length ? ` (plus ${added - entries.length} countries/states)` : ''}`, 3500);
     this.celebrate();
@@ -1346,7 +1388,9 @@ export class UI {
     // biggest and most-visited first: population, boosted by how many sights the city has
     const score = x => (x.p || 0) * (1 + 2 * cityLandmarks(x.id).length) + (x.cap ? x.p || 0 : 0);
     all.sort((a, b) => score(b) - score(a));
-    this.trip = { cid, step: 'cities', picks: [], queue: [], i: 0, q: '', all, cities: 0, seen: new Set(), before: new Set(store.landmarks()) };
+    this.trip = { cid, step: 'cities', picks: [], queue: [], i: 0, q: '', all, cities: 0, seen: new Set(), before: new Set(store.landmarks()), when: '', dateCountry: !!store.get('c:' + cid) && !store.get('c:' + cid).d };
+    const t = this.trip;
+    $('#trip-sheet').addEventListener('closed', () => store.dateMany([...t.seen].filter(k => !t.before.has(k.slice(2))), t.when), { once: true });   // the sights ticked here
     this.renderTrip();
     $('#toast').classList.remove('show');                              // the "Stamped" note would sit on top of the list
     this.openSheet('trip-sheet', this.isPhone() ? '#trip-skip' : '#trip-q');
@@ -1357,6 +1401,7 @@ export class UI {
     if (t.step === 'cities') {
       card.innerHTML = `<div class="sheet-head"><h2>${flagHTML(t.cid)} WHICH CITIES?</h2><button class="x" data-close aria-label="Close">✕</button></div>
         <p class="trip-sub">Which cities did you visit in <b>${esc(c.name)}</b>? Pick as many as you like, or skip.</p>
+        <label class="field when-field"><span>When? (optional)</span><input type="month" id="trip-when" max="${thisMonth()}" placeholder="2024-03" value="${t.when}"></label>
         <input class="filter-input" id="trip-q" placeholder="Search cities in ${esc(c.name)}…" autocomplete="off" value="${esc(t.q)}" aria-label="Search cities">
         <div class="trip-picked" id="trip-picked"></div>
         <div class="ck-list trip-list" id="trip-list" style="--ck:${C.city}"></div>
@@ -1397,11 +1442,16 @@ export class UI {
         const next = $('#trip-next');
         next.hidden = !n;
         next.textContent = !n ? '' : `Add ${n} cit${n === 1 ? 'y' : 'ies'}${withSights ? ' ›' : ' ✓'}`;
-        $('#trip-skip').textContent = n ? 'Cancel' : 'Skip';
+        $('#trip-skip').textContent = n ? 'Cancel' : t.when ? 'Done' : 'Skip';
       };
       drawList(); drawFoot();
       const inp = $('#trip-q');
       inp.oninput = debounce(() => { if (!inp.isConnected) return; t.q = inp.value; drawList(); }, 90);
+      $('#trip-when').oninput = $('#trip-when').onchange = e => {
+        const d = monthIn(e.target); if (d === null) return;             // half typed: keep the last good one
+        t.when = d; drawFoot();
+        if (t.dateCountry) store.annotate('c:' + t.cid, { d });
+      };
       $('#trip-skip').onclick = () => this.closeTrip();
       $('#trip-next').onclick = () => this.tripAddCities();
       return;
@@ -1426,7 +1476,7 @@ export class UI {
     const entries = [];
     for (const gid of t.picks) { const info = await this.describe('city', gid, { cid: t.cid }).catch(() => null); if (info) entries.push([info.key, info.data, info.parents]); }
     const before = t.picks.filter(g => store.has('ci:' + g)).length;
-    store.addMany(entries);
+    store.addMany(entries); store.dateMany(entries.map(([key]) => key), t.when);
     t.cities += t.picks.length - before;
     t.queue = t.picks.filter(g => cityLandmarks(g).length);
     t.picks = [];
@@ -1560,6 +1610,12 @@ function lmChip(l, extra) {
   const on = store.has('l:' + l.id);
   return `<span class="lm-chip-w"><button class="lm-chip ${on ? 'on' : ''}" data-lmt data-key="l:${l.id}" aria-pressed="${on}"><canvas data-sprite="${l.sprite}"></canvas><span>${esc(l.name)}${extra ? `<br><small class="muted">${extra}</small>` : ''}</span></button>${locBtn(l, 'chip-loc')}</span>`;
 }
+/** "5 countries, 12 cities and 2 wonders." for a year. */
+function countWords(y) {
+  const some = (n, one, many) => n ? [`${n} ${n === 1 ? one : many}`] : [], w = y.lms.filter(isWonder).length;
+  const bits = [...some(y.countries.length, 'country', 'countries'), ...some(y.cities.length, 'city', 'cities'), ...some(w, 'wonder', 'wonders'), ...some(y.lms.length - w, 'city sight', 'city sights')];
+  return bits.length > 1 ? `${bits.slice(0, -1).join(', ')} and ${bits.at(-1)}.` : `${bits[0] || 'Nothing yet'}.`;
+}
 /** A card in the Wonders grid: the real sprite, dimmed until ticked. */
 function dexCard(l, no) {
   const on = store.has('l:' + l.id);
@@ -1589,28 +1645,17 @@ export function paintSprites(root) {
     c.removeAttribute('data-icon');
   }
 }
-/** "2024-03" from what someone types where the browser has no month picker (Firefox, Safari on a Mac): 2024-03, 3/2024,
- *  March 2024. '' when empty, null when it isn't a month yet. */
-function readMonth(s) {
-  s = s.trim(); if (!s) return '';
-  const w = s.toUpperCase().match(/[A-Z]{3,}/), y = s.match(/(?:19|20)\d\d/);
-  if (!y) return null;
-  const n = w ? MONTHS.indexOf(w[0].slice(0, 3)) + 1 : +(s.replace(y[0], '').match(/\d{1,2}/)?.[0] || 0);
-  return n >= 1 && n <= 12 ? `${y[0]}-${String(n).padStart(2, '0')}` : null;
-}
-function fmtMonth(d) { const [y, m] = String(d || '').split('-'); return y ? `${MONTHS[+m - 1] || ''} ${y}` : ''; }
-function sortDate(v) { return (v.d && new Date(v.d + '-01').getTime()) || v.t || 0; }
 function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-/** A rubber passport stamp as SVG, unique per country. */
-function stampSVG(cid, item, i) {
+/** A rubber passport stamp as SVG, unique per country. It carries the month they were there, or no date at all. */
+function stampSVG(cid, month, i) {
   const c = country(cid); const name = (c?.name || cid).toUpperCase();
   const h = hash(cid);
   const inks = ['#b4442e', '#2b5aa8', '#2f7d4f', '#7b3f9e', '#a8741a', '#c2185b', '#00695c', '#37474f'];
   const ink = inks[h % inks.length];
   const rot = ((h >> 4) % 25) - 12;
   const shape = (h >> 9) % 4;
-  const date = item.d ? fmtMonth(item.d) : (() => { const d = new Date(item.t || Date.now()); return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; })();
+  const date = fmtMonth(month);
   const fs = name.length > 20 ? 6.6 : name.length > 15 ? 8 : name.length > 11 ? 9.5 : name.length > 7 ? 11.5 : 13;
   const label = ['ARRIVED', 'ENTRY', 'ADMITTED', 'VISITED'][(h >> 13) % 4];
   const plane = `<g transform="translate(52 ${shape === 1 ? 26 : 22}) scale(1.4)" fill="${ink}"><rect x="2" y="0" width="2" height="7"/><rect x="0" y="2" width="6" height="2"/><rect x="1" y="6" width="4" height="1"/></g>`;
@@ -1623,6 +1668,6 @@ function stampSVG(cid, item, i) {
     <defs><filter id="rough${i}"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="${h % 100}"/><feDisplacementMap in="SourceGraphic" scale="1.6"/></filter></defs>
     <g filter="url(#rough${i})">${frame}${plane}
     <text x="60" y="${shape === 1 ? 62 : 64}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="${fs}" fill="${ink}" letter-spacing="0.5">${esc(name)}</text>
-    <text x="60" y="${shape === 1 ? 77 : 80}" text-anchor="middle" font-family="Press Start 2P, monospace" font-size="6.5" fill="${ink}">${esc(date)}</text>
-    <text x="60" y="${shape === 1 ? 90 : 93}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="7.5" fill="${ink}" letter-spacing="1.5">${label} · ${esc(cid.length === 2 ? cid : '')}</text></g></svg>`;
+    ${date ? `<text x="60" y="${shape === 1 ? 77 : 80}" text-anchor="middle" font-family="Press Start 2P, monospace" font-size="6.5" fill="${ink}">${esc(date)}</text>` : ''}
+    <text x="60" y="${(shape === 1 ? 90 : 93) - (date ? 0 : 12)}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="7.5" fill="${ink}" letter-spacing="1.5">${label} · ${esc(cid.length === 2 ? cid : '')}</text></g></svg>`;
 }

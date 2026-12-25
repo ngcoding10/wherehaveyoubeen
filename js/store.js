@@ -219,6 +219,13 @@ class Store extends EventTarget {
     if (changed.length) this._changed(changed);
     return changed.length;
   }
+  /** Give places the month they were visited (d, like "2024-03"). One that already has a month keeps it. */
+  dateMany(keys, d) {
+    const todo = d ? keys.filter(k => this.has(k) && !this.get(k).d) : [];
+    for (const k of todo) this.set(k, { d }, { silent: true });
+    if (todo.length) this._changed(todo);
+    return todo.length;
+  }
   /** Put items back as they were (prev: Map key → item, or null for "was not logged"). Used by undo. */
   restore(prev) {
     const keys = [];

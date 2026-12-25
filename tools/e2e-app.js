@@ -1,13 +1,16 @@
 // Checks the app in a real browser at phone and computer size: saving, loading, old saves, two tabs, failed saves, undo, sync,
 // offline, Quick add, and the daily wonder, share picture and map link. Nothing else has to be running: node tools/e2e-app.js
 //   (needs `npm i playwright`; WHYB_URL tests a site that is already up; SHOTS=dir saves screenshots;
+//    SIZE=computer runs the phone parts at computer size too;
 //    node tools/e2e-app.js daily offline   runs only the parts whose names start with those words)
 const { chromium, devices } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 
 const ROOT = path.join(__dirname, '..'), KEY = 'whyb.logbook.v1', OLD = fs.readFileSync(path.join(__dirname, 'fixtures/old-logbook.json'), 'utf8').trim();
 const PHONE = { ...devices['iPhone 13'], defaultBrowserType: undefined, deviceScaleFactor: 1 }, DESK = { viewport: { width: 1440, height: 900 } };
+const USUAL = process.env.SIZE === 'computer' ? { ...DESK, hasTouch: true } : PHONE;
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', geojson: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2' };
+const QUICK = process.env.SIZE === 'computer' ? '#quick-btn' : '#quick-fab';   // the button that opens Quick add
 let failed = 0, total = 0;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 15000) { const end = Date.now() + ms; for (;;) { try { const v = await fn(); if (v) return v; } catch { } if (Date.now() > end) return null; await sleep(60); } }
@@ -52,7 +55,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
   const browser = await chromium.launch({ proxy });
 
   /** One visitor. seed: what is in their browser already. cloud: sign them in to the stand-in. */
-  async function visitor(t, { dev = PHONE, seed = {}, cloud = false, sw = 'block' } = {}) {
+  async function visitor(t, { dev = USUAL, seed = {}, cloud = false, sw = 'block' } = {}) {
     const c = await browser.newContext({ ...dev, serviceWorkers: sw, acceptDownloads: true });
     if (sw === 'block') {
       await c.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, r => r.request().url().startsWith(BASE) ? r.continue() : r.abort());   // no tiles, no flags, no real backend
@@ -135,12 +138,57 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     const v = await visitor(t, { dev: DESK, cloud: true, seed: { [KEY]: book(16) } }), p = await v.open(); await until(() => p.evaluate(() => window.__cloud?.calls.length > 1));
     const pass = (await read(p))[1]; t.check('signed in, the passport has the name and the title', pass.startsWith('test · explorer · 16'), pass); await v.end();
   };
+  tests['years: months, years and the year picture'] = async t => {
+    const at = (d, more = {}) => ({ ...more, ...(d ? { d } : {}), t: 1764100000000, m: 1764100000000 }), items = { 'c:FR': at('2019-04'), 'c:JP': at(), 'c:TH': at(), 'c:PE': at(), 'ci:3936456': at('', { n: 'Lima', c: 'PE', s: '', lat: -12.04, lon: -77.03, p: 7737002 }), 'ci:3530597': at('2026-02', { n: 'Mexico City', c: 'MX', s: '', lat: 19.43, lon: -99.13, p: 12294193 }) };
+    const v = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items, removed: {}, home: null, updated: 1 }) } }), get = async (p, k) => JSON.parse(await v.saved(p)).items[k], ui = (p, f) => p.evaluate(`window.__app.ui.${f}`);
+    let p = await v.open(); await ui(p, 'setTab("passport")');
+    const stamp = c => p.textContent(`.stamp[data-sel^="country:${c}"] svg`);
+    t.check('a stamp shows the month they were there, or no date: never the day it was ticked', /APR 2019/.test(await stamp('FR')) && !/20\d\d/.test(await stamp('JP')), await stamp('JP'));
+    await p.click('#pp-dates'); await p.waitForSelector('.dt');
+    t.check('the list has every country, the ones without a month first', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join() === 'JP,PE,TH,FR,MX', (await p.$$eval('.dt', l => l.map(e => e.dataset.c))).join());
+    await p.fill('.dt[data-c=JP] input', '2019-10'); t.check('a month is saved as it is picked', await until(async () => (await get(p, 'c:JP')).d === '2019-10', 3000));
+    await p.click('.dt[data-c=TH] .dt-same'); t.check('the next country can take the same month in one tap', (await get(p, 'c:TH')).d === '2019-10' && await p.inputValue('.dt[data-c=TH] input') === '2019-10');
+    await p.locator('.dt[data-c=PE] input').evaluate(e => { e.value = '2099-01'; e.dispatchEvent(new Event('input', { bubbles: true })); e.focus(); e.blur(); });
+    t.check('a month that hasn\'t happened yet is turned down', await until(() => p.evaluate(() => document.querySelector('.dt[data-c=PE]').classList.contains('bad'))) && !(await get(p, 'c:PE')).d); await v.shot(p, 'dates');
+    t.check('nothing else about the places changed', await (async () => { const now = JSON.parse(await v.saved(p)).items; for (const k of ['c:JP', 'c:TH']) { delete now[k].d; now[k].m = items[k].m; } return JSON.stringify(now) === JSON.stringify(items); })());
+    await p.click('#dates-done'); await ui(p, 'setTab("stats")');
+    t.check('Stats has a line for each year', await until(async () => (await p.$$eval('.yr', l => l.map(e => e.textContent))).join() === '20261,20193'), (await p.$$eval('.yr', l => l.map(e => e.textContent))).join());
+    await p.click('.yr[data-year="2019"]'); const more = await p.textContent('.yr[data-year="2019"] + .yr-more'); t.check('a tap opens the year', /All for the first time\. 3 countries\./.test(more) && /France.*Japan.*Thailand/s.test(more), more);
+    await p.click('[data-share-year]'); await p.waitForSelector('#share-pic img');
+    const alt = () => p.getAttribute('#share-pic img', 'alt'); t.check('and gives a picture of just that year', /Your 2019: 3 countries, 0 cities/.test(await alt()), await alt()); await v.shot(p, 'year-picture');
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#share-go')]); t.check('saved under its own name', dl.suggestedFilename() === 'where-i-went-in-2019-post.png', dl.suggestedFilename());
+    await p.click('#share-card [data-year="0"]'); t.check('one tap goes back to the whole map', await until(async () => /Your map: 5 countries, 2 cities/.test(await alt())), await alt());
+    await p.reload(); await v.start(p); t.check('the months are there on the next visit', (await get(p, 'c:TH')).d === '2019-10'); await v.end();
+  };
+  tests['years: a month while adding places'] = async t => {
+    const old = { 'c:IT': { d: '2015-06', t: 1, m: 1 } }, v = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items: old, removed: {}, home: null, updated: 1 }) } }), get = async (p, k) => JSON.parse(await v.saved(p)).items[k];
+    const p = await v.open(); await p.evaluate(() => window.__app.ui.openQuick()); t.check('Quick add asks when only once there is something to add', !(await p.isVisible('#quick-when')));
+    await p.fill('#quick-text', 'Italy, Vienna, Greece'); await p.click('#quick-find'); await until(() => p.isEnabled('#quick-add')); await until(async () => /3 places/.test(await p.textContent('#quick-add')));
+    await p.fill('#quick-when', '2023-07'); await p.click('#quick-add'); await until(async () => await get(p, 'c:GR'));
+    const vienna = (await v.items(p)).find(k => k.startsWith('ci:'));
+    t.check('what is added gets the month, what had one keeps it', (await get(p, 'c:GR')).d === '2023-07' && (await get(p, vienna)).d === '2023-07' && (await get(p, 'c:IT')).d === '2015-06', await v.saved(p));
+    await p.evaluate(() => window.__app.ui.openQuick()); await p.fill('#quick-text', 'Norway'); await p.click('#quick-find'); await until(async () => /1 place/.test(await p.textContent('#quick-add'))); await p.click('#quick-add'); await until(async () => await get(p, 'c:NO'));
+    t.check('the next batch starts without a month', !('d' in await get(p, 'c:NO')));
+    await store(p, 's => s.set("c:JP", {})'); await p.evaluate(() => window.__app.ui.openTrip('JP')); await p.waitForSelector('#trip-list .ck'); await p.fill('#trip-when', '2024-04');
+    t.check('the cities dialog gives the country the month', await until(async () => (await get(p, 'c:JP')).d === '2024-04'));
+    await p.locator('#trip-list .ck', { hasText: 'Kyoto' }).first().click(); await p.click('#trip-next'); await p.waitForSelector('#trip-list [data-lmt]'); await p.locator('#trip-list [data-lmt]').first().click();
+    const lm = await until(async () => (await v.items(p)).find(k => k.startsWith('l:'))); await p.click('#trip-next');
+    const city = async n => Object.values(JSON.parse(await v.saved(p)).items).find(i => i.n === n); t.check('and the cities and sights ticked there too', await until(async () => (await city('Kyoto'))?.d === '2024-04' && (await get(p, lm)).d === '2024-04'), await v.saved(p));
+    await p.evaluate(() => { const u = window.__app.ui; u._here = { lon: 2.35, lat: 48.85, cid: 'FR', city: { id: 2988507, n: 'Paris', cid: 'FR', sid: 'FRA-5262', d: 1 } }; u.herePopup(); }); await p.click('[data-act=checkin]');
+    const month = await p.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }); t.check('checking in where you are writes down this month', await until(async () => (await get(p, 'ci:2988507'))?.d === month), JSON.stringify(await get(p, 'ci:2988507')));
+    await v.end();
+    for (const [day, want] of [['2026-12-25', 'YOUR 2026'], ['2027-01-10', 'YOUR 2026'], ['2027-03-01', '']]) {
+      const w = await visitor(t, { dev: DESK, seed: { [KEY]: JSON.stringify({ items: { 'c:IT': { d: '2026-06', t: 1, m: 1 } }, removed: {} }) } }); await w.c.addInitScript(d => { const R = Date, now = R.parse(d + 'T12:00:00') - R.now(); window.Date = class extends R { constructor(...a) { a.length ? super(...a) : super(R.now() + now); } static now() { return R.now() + now; } }; }, day);
+      const q = await w.open(), got = await q.$eval('#panel-body', e => e.querySelector('#w-past h3')?.textContent || ''); t.check(`${day}: ${want ? `the welcome looks back on 2026` : 'no look back in March'}`, got === want && (!want || await q.isVisible('#w-year')), got); await w.end();
+    }
+  };
   tests['old save: opened, used and reloaded'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open();
     t.check('opening it changes nothing', await v.saved(p) === OLD);
     for (const tab of ['logbook', 'passport', 'landmarks', 'stats', 'explore']) { await p.evaluate(x => { window.__app.ui.setTab(x); window.__app.ui.setSheet('full'); }, tab); await sleep(150); }
     await p.evaluate(() => window.__app.ui.setSheet('peek')); await p.evaluate(() => window.__app.ui.openDaily()); await p.waitForSelector('#daily'); await p.tap('#g-close');
     await p.evaluate(() => window.__app.ui.openShare()); await p.waitForSelector('#share-pic img');
+    await p.evaluate(() => { window.__app.ui.closeSheet(document.querySelector('#share-sheet')); window.__app.ui.openDates(); }); await p.waitForSelector('.dt'); await p.evaluate(() => document.querySelector('#dates-done').click());
     t.check('every tab, the daily wonder and the picture leave it byte for byte the same', await v.saved(p) === OLD);
     await p.reload(); await v.start(p); t.check('and so does a reload', await v.saved(p) === OLD);
     await store(p, 's => s.set("c:IT", {})'); const now = JSON.parse(await v.saved(p)), was = JSON.parse(OLD); delete now.items['c:IT']; now.updated = was.updated;
@@ -190,7 +238,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     await v.end();
   };
   tests['quick add: lists and phone layout'] = async t => {
-    const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.fill('#quick-text', 'Paris, Rome\nCrete\nSeville, Spain\nCologne'); await p.tap('#quick-find');
+    const v = await visitor(t); const p = await v.open(); await p.tap(QUICK); await p.fill('#quick-text', 'Paris, Rome\nCrete\nSeville, Spain\nCologne'); await p.tap('#quick-find');
     await until(async () => /matched/.test(await p.textContent('#quick-status'))); await v.shot(p, 'quick-add');
     const box = await p.locator('.qr').first().boundingBox(), foot = await p.locator('#quick-foot').boundingBox();
     t.check('the matches can be seen above the buttons', box && foot && box.y + box.height <= foot.y + 1, JSON.stringify([box, foot]));
@@ -199,21 +247,21 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
     await v.end();
   };
   tests['tick: countries off a list'] = async t => {
-    const v = await visitor(t); let p = await v.open(); await p.tap('#quick-fab'); await p.tap('#quick-tick'); await p.waitForSelector('#tick-list .ck');
+    const v = await visitor(t); let p = await v.open(); await p.tap(QUICK); await p.tap('#quick-tick'); await p.waitForSelector('#tick-list .ck');
     t.check('the list opens without the keyboard', await p.evaluate(() => !document.activeElement.matches('input, textarea')));
     for (const c of ['DZ', 'EG', 'KE']) await p.tap(`#tick-list [data-c=${c}]`);
     t.check('each tap is saved at once', (await v.items(p)).join() === 'c:DZ,c:EG,c:KE'); await p.tap('#tick-list [data-c=EG]'); await v.shot(p, 'tick');
     t.check('a second tap takes it off, and the count follows', (await v.items(p)).join() === 'c:DZ,c:KE' && /2 of 195/.test(await p.textContent('#tick-n')));
     await p.fill('#tick-q', 'uk'); t.check('the box finds short names', await p.isVisible('#tick-list [data-c=GB]') && !(await p.isVisible('#tick-list [data-c=KE]'))); await p.tap('#tick-list [data-c=GB]');
-    t.check('rows are big enough for a thumb', (await p.locator('#tick-list [data-c=GB]').boundingBox()).height >= 44);
+    if (USUAL === PHONE) t.check('rows are big enough for a thumb', (await p.locator('#tick-list [data-c=GB]').boundingBox()).height >= 44);
     await p.tap('#tick-done'); t.check('Done shows them on the map', await until(async () => !(await p.isVisible('#tick-sheet')), 1500) && await until(async () => /3\s*countries/i.test(await p.textContent('#sheet-peek')))); await v.end();
     const w = await visitor(t, { seed: { [KEY]: OLD } }); p = await w.open(); await p.evaluate(() => window.__app.ui.openTick()); await p.waitForSelector('#tick-list .ck');
     for (const c of ['JP', 'ID', 'FR']) await p.tap(`#tick-list [data-c=${c}]`);
     t.check('a country with notes or places in it can\'t be un-ticked by accident', await w.saved(p) === OLD); await w.end();
   };
   tests['back button: closes a sheet'] = async t => {
-    const v = await visitor(t); const p = await v.open(); await p.tap('#quick-fab'); await p.keyboard.press('Escape');
-    t.check('Escape (Back on Android) closes it and leaves the map', await until(async () => !(await p.isVisible('#quick-sheet')), 1500) && await p.isVisible('#quick-fab')); await v.end();
+    const v = await visitor(t); const p = await v.open(); await p.tap(QUICK); await p.keyboard.press('Escape');
+    t.check('Escape (Back on Android) closes it and leaves the map', await until(async () => !(await p.isVisible('#quick-sheet')), 1500) && await p.isVisible(QUICK)); await v.end();
   };
   tests['daily: a whole game on a phone'] = async t => {
     const v = await visitor(t, { seed: { [KEY]: OLD } }); let p = await v.open('?daily'); await p.waitForSelector('#daily');
@@ -301,7 +349,7 @@ const only = process.argv.slice(2), tests = {}, shots = process.env.SHOTS;
   };
   if (site) tests['offline: opens and saves with no connection'] = async t => {
     let srv = await serve(); const url = `http://127.0.0.1:${srv.port}/app/`;
-    const b = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }), c = await b.newContext(PHONE), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
+    const b = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }), c = await b.newContext(USUAL), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
     const start = async () => { await p.waitForSelector('#boot.ready', { state: 'attached', timeout: 60000 }); await p.evaluate(() => { if (!document.getElementById('boot').classList.contains('done')) document.getElementById('landing-go').click(); }); await p.waitForSelector('#boot.done', { state: 'attached' }); };
     try {
       await p.goto(url); await start(); await store(p, 's => s.set("c:FR", {})');

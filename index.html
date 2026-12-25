@@ -185,6 +185,7 @@
       <textarea id="quick-text" rows="5" aria-label="Places you have been" placeholder="London, Beijing, Miami&#10;Kyoto, Japan&#10;Bali&#10;Machu Picchu"></textarea>
       <div class="row-btns"><button class="pix-btn primary" id="quick-find">Find places</button><span class="muted" id="quick-status"></span></div>
       <div id="quick-results"></div>
+      <label class="field when-field" id="quick-when-row" hidden><span>When was this? (optional)</span><input type="month" id="quick-when" placeholder="2024-03"><small class="field-err" id="quick-when-err" role="status" hidden>Use a month that has been, like 2024-03, or leave it empty.</small></label>
       <div class="row-btns quick-foot" id="quick-foot" hidden><button class="pix-btn primary" id="quick-add">Add to my logbook</button><button class="pix-btn ghost small" id="quick-clear">Start over</button></div>
     </div>
   </div>
@@ -197,6 +198,11 @@
   <!-- tick countries off a list (js/tick.js fills it) -->
   <div class="sheet" id="tick-sheet" role="dialog" aria-modal="true" aria-label="Tick countries off a list" hidden>
     <div class="sheet-card trip-card" id="tick-card"></div>
+  </div>
+
+  <!-- give countries a month (js/dates.js fills it) -->
+  <div class="sheet" id="dates-sheet" role="dialog" aria-modal="true" aria-label="When were you there" hidden>
+    <div class="sheet-card trip-card" id="dates-card"></div>
   </div>
 
   <!-- share: a picture or a link (js/share.js fills it) -->

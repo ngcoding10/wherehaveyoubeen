@@ -40,7 +40,7 @@ Run it again whenever `meta.json` or `countries.geojson` changes; `test-save.mjs
 
 - `node tools/test-save.mjs`: saving, loading, old saves, two tabs, damaged and failed saves, backup, the daily wonder and the
   map link. No browser needed.
-- `node tools/e2e-app.js`: the same in a real browser at phone and computer size, plus sync against a stand-in account,
+- `node tools/e2e-app.js`: the same in a real browser at phone and computer size (`SIZE=computer` for computer size only), plus sync against a stand-in account,
   offline, Quick add and the share picture. It serves the folder itself. `node tools/e2e-app.js daily offline` runs only
   those parts; `SHOTS=dir` saves screenshots; `WHYB_URL=…` tests a site that is already up.
 

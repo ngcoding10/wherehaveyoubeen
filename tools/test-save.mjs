@@ -147,6 +147,25 @@ console.log('\n— ticking countries off a list');
   check('only a plain tick can be taken off there', keptBy('FR') && keptBy('ES') && keptBy('PE') && !keptBy('IT'));
 }
 
+console.log('\n— months and years');
+{
+  const { store } = await import('../js/store.js'), Y = await import('../js/years.js'), box = (value, type = 'text') => Y.monthIn({ value, type });
+  const put = items => { store.book.items = items; store._touch(); };
+  same('a typed month is understood', ['2024-03', '3/2024', 'March 2024', 'mar 2024', ' '].map(s => box(s)), ['2024-03', '2024-03', '2024-03', '2024-03', '']);
+  same('half a month, nonsense and next century are not', ['2024', '13/2024', 'soon', '2098-01'].map(s => box(s)).concat(box('0002-03', 'month'), Y.monthIn({ value: '', type: 'month', validity: { badInput: true } })), Array(6).fill(null));
+  put(JSON.parse(OLD).items); const was = JSON.stringify(store.book), old = Y.years();
+  check('working out the years of an old save changes nothing in it', JSON.stringify(store.book) === was);
+  same('and finds its two years, newest first', old.list.map(y => [y.year, y.countries.join(), y.fresh.join(), y.cities.length]), [[2024, 'ID', 'ID', 1], [2019, 'JP', 'JP', 0]]);
+  same('a country gets the month of a place in it; the rest have none', [old.first.get('ID'), old.undated.includes('ID'), old.undated.includes('PE')], ['2024-11', false, true]);
+  put({ 'c:FR': { t: 1, m: 1, d: '2019-04' }, 'ci:2988507': { n: 'Paris', c: 'FR', s: 'FRA-5262', d: '2022-05', t: 1 }, 'c:IT': { t: 1, d: '2022-05' }, 'c:ES': { t: 1, d: '2017' }, 'c:DE': { t: 1, d: 2018 }, 'c:PT': { t: 1, d: 'x' }, 'c:JP': { t: 1, d: '' } });
+  const y = Y.years(), of = n => y.list.find(e => e.year === n);
+  check('going back counts for that year, but only the first year is new', of(2022).countries.sort().join() === 'FR,IT' && of(2022).fresh.join() === 'IT' && of(2019).fresh.join() === 'FR', JSON.stringify(of(2022)));
+  same('odd dates don\'t break it', [y.list.map(e => e.year), y.undated.sort(), Y.fmtMonth(y.first.get('ES')), Y.fmtMonth('2019-04')], [[2022, 2019, 2018, 2017], ['JP', 'PT'], '2017', 'APR 2019']);
+  same('a month for several places leaves the ones that have one alone', [store.dateMany(['c:FR', 'c:JP', 'c:NOT_LOGGED'], '2020-01'), store.get('c:FR').d, store.get('c:JP').d, store.has('c:NOT_LOGGED'), store.dateMany(['c:PT'], '')], [1, '2019-04', '2020-01', false, 0]);
+  same('and is saved the way a date always was', Object.keys(saved().items['c:JP']).sort(), ['d', 'm', 't']);
+  same('the year to look back on: this one in December, the last in January', [new Date(2026, 11, 1), new Date(2027, 0, 31), new Date(2027, 1, 1)].map(d => Y.lookBack(d)), [2026, 2026, 0]);
+}
+
 console.log('\n— the light files the map starts with');
 {
   const { makeCore, stamp } = await import('./build_light.mjs'), core = file('data/core.json'), world = JSON.parse(file('data/world-light.geojson')), full = JSON.parse(file('data/countries.geojson'));
@@ -161,7 +180,7 @@ console.log('\n— files');
 {
   const seen = new Set(), walk = f => { if (seen.has(f)) return; seen.add(f); for (const [, d] of file('js/' + f).matchAll(/^\s*(?:import|export)\s[^'"()]*?from\s+'\.\/([\w-]+\.js)'/gm)) if (d) walk(d); };
   walk('main.js'); check('the modules the app starts with are found', seen.size > 15 && seen.has('store.js') && seen.has('ui.js'), [...seen].join());
-  for (const f of ['daily.js', 'tick.js', 'share.js', 'maplink.js', 'offline.js', 'send.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
+  for (const f of ['daily.js', 'tick.js', 'dates.js', 'share.js', 'maplink.js', 'offline.js', 'send.js']) check(`${f} is only fetched when it is needed`, !seen.has(f));
   const js = readdirSync(new URL('js/', ROOT)), more = [...file('js/offline.js').matchAll(/'js\/([\w-]+\.js)'/g)].map(m => m[1]);
   check('the offline list names real files', more.length > 3 && more.every(f => js.includes(f)), more.filter(f => !js.includes(f)).join());
   const { KNOWN } = await import('../js/known-places.js'), meta = JSON.parse(file('data/meta.json'));
